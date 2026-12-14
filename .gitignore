@@ -1,0 +1,21 @@
+# Track only the global CLAUDE.md and own skills.
+# Everything else in ~/.claude is local state (sessions, history, credentials, caches, memory).
+/*
+!/.gitignore
+!/.gitattributes
+!/CLAUDE.md
+!/skills/
+# Cloud-synced and deleted skills are managed by Claude, not by this repo
+/skills/synced/
+/skills/.trash/
+
+# Secrets
+.env
+.env.*
+*.pem
+*.key
+
+# OS and file-manager clutter
+Thumbs.db
+desktop.ini
+.directory

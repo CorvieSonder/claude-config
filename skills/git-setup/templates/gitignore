@@ -1,0 +1,19 @@
+# Link to this project's folder in the ProjectFiles annex (local, Linux only)
+_files
+
+# Claude Code local settings
+.claude/settings.local.json
+
+# Secrets
+.env
+.env.*
+*.pem
+*.key
+
+# Logs
+logs/
+
+# OS and file-manager clutter
+Thumbs.db
+desktop.ini
+.directory
