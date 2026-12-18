@@ -9,7 +9,7 @@ Global skill. Ask before creating anything; nothing is created until the user ap
 
 ## 1. Collect basics (ask only for what is missing; one AskUserQuestion, up to 4 questions)
 - **Name**: no spaces (`NAME` or `name-with-dashes`).
-- **Location**: Linux-only work: `~/Projects/<area>/<NAME>`. Used from Linux and Windows: the central NTFS projects folder named in the global CLAUDE.md (`D:\Projects\<area>\<NAME>`, on Linux `/mnt/WinDdrive/Projects/<area>/<NAME>`). If the fixed mount is not set up yet (drive only under `/run/media/...`), say so and ask before creating there.
+- **Location**: Claude projects go wherever they are needed (user, 2026-12-17); suggest the central root as default. Linux-only work: `~/Projects/<area>/<NAME>`. Used from Linux and Windows: the central NTFS projects folder named in the global CLAUDE.md (`D:\Projects\<area>\<NAME>`, on Linux `/mnt/WinDdrive/Projects/<area>/<NAME>`). If the fixed mount is not set up yet (drive only under `/run/media/...`), say so and ask before creating there.
 - **Long-running?** (several sessions: offer the session files) and **files for the tag system?** (ProjectFiles folder).
 
 ## 1b. Build the purpose with leading questions
@@ -60,6 +60,10 @@ Then draft the project's `CLAUDE.md` from the answers with the `claude-md-manage
 ## 4. ProjectFiles (only if wanted)
 - If the `ProjectFiles` annex exists on this machine: ask before creating `<clone>/NAME` and the symlink `_files -> <clone>/NAME` (Linux only; `_files` is git-ignored).
 - If not set up yet: add a TODO item instead; never create an annex here.
+
+## 4b. Projects link (Linux)
+- If `~/_SONDER/Collections/_NO-ANNEX/Projects/` exists: include in the plan (step 3) a symlink `<NAME> -> <real project path>` there; if `<NAME>` is taken, use `<NAME>-2` etc. Never inside the project, never a link to a link.
+- If it does not exist yet: skip; the `_SONDER` link script adds the link later (it reads `~/.claude.json`).
 
 ## 5. Report
 - What was created, where, and what is not committed yet. First commit follows git-setup step 6 (approval).
