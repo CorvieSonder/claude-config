@@ -1,6 +1,6 @@
 # Draft: sensitive-project tier (maximum controls)
 
-Draft 2026-12-19, for review. For projects that hold private data or credentials or can publish (e.g. the private `New Folder` collection, finance, anything with keys). Applied **on top of** the standard tier (`security-settings.md`), per project. Nothing here is live.
+Draft 2026-12-19, for review. Master copy: `~/.claude/CLAUDE-SECURE.md` (repo `claude-config`). For projects that hold private data or credentials or can publish (e.g. the private `New Folder` collection, finance, anything with keys). Applied **on top of** the standard tier (`SECURITY-SETTINGS-DRAFT.md`), per project. Nothing here is live.
 
 Differences from the standard tier:
 
@@ -55,6 +55,14 @@ Lock this file too (step 1). TODO(verify at install): key names against the sett
 
 ```json
 {
+  "env": {
+    "DISABLE_TELEMETRY": "1",
+    "DISABLE_ERROR_REPORTING": "1",
+    "DISABLE_FEEDBACK_COMMAND": "1",
+    "CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY": "1",
+    "ENABLE_CLAUDEAI_MCP_SERVERS": "false"
+  },
+  "disableClaudeAiConnectors": true,
   "permissions": {
     "defaultMode": "default",
     "deny": [
@@ -96,6 +104,8 @@ Lock this file too (step 1). TODO(verify at install): key names against the sett
 }
 ```
 
+- `env`: no usage metrics, crash reports, `/feedback` or surveys. Not `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` (it would also stop auto-updates, i.e. security fixes). The conversation itself still goes to Anthropic's API; that cannot be turned off.
+- `disableClaudeAiConnectors`: no claude.ai connectors in this project at all.
 - `allowedDomains` empty: every host asks. Add `github.com` only if the project pushes.
 - `WebFetch`/`WebSearch` denied: research happens in a separate session (Rule of Two). MCP connectors: don't enable any for this project; if one is needed, add `deny` entries for the others.
 - Global `ConfigChange` hook (notify) also runs; that is fine.
