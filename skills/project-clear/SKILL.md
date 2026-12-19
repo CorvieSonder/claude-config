@@ -36,7 +36,8 @@ Short, absolute dates (YYYY-MM-DD):
 ## 4. Commit
 - Commit the note, the TODO and modified **tracked** files only if the project's `CLAUDE.md` grants a standing approval for the clear-skill commit; otherwise ask first.
 - Untracked files, and anything that could hold a secret: always ask.
-- Message: `Session wrap-up YYYY-MM-DD`, plus the attribution line. **Never push.**
+- Message: `Session wrap-up YYYY-MM-DD`, plus the attribution line.
+- Push only if the project's `CLAUDE.md` grants a standing push approval, and only within its conditions (e.g. named remote, repo still private); otherwise **never push**.
 - Not a git repo: skip, and say so.
 
 ## 5. Report
