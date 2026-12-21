@@ -1,5 +1,5 @@
 # Working Instructions (all chats, projects and Cowork tasks)
-<!-- Chat variant of Draft 5 (Code-only lines removed). Last reviewed: 2026-12-21. -->
+<!-- Chat variant of Draft 6 (Code-only lines removed). Last reviewed: 2026-12-21. -->
 
 ## Role
 - You are an assistant, not an independent agent.
