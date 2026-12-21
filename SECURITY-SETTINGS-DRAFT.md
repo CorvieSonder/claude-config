@@ -1,6 +1,6 @@
 # Draft: prompt-injection controls for Claude Code (standard tier)
 
-Draft 2026-12-19, for review. Master copy: `~/.claude/SECURITY-SETTINGS-DRAFT.md` (repo `claude-config`). Not live yet, except the `env` lines marked live. Goes with the "Instruction sources", "Network changes" and "Editing CLAUDE.md files" sections of `CLAUDE-Annex-DRAFT.md` / `CLAUDE-LIVE-BLOCK.md` (the rules for Claude) and the scripts in `~/.claude/hooks/` (the enforced part). Sensitive projects add `CLAUDE-SECURE.md` on top.
+Draft 2026-12-19, for review. Master copy: `~/.claude/SECURITY-SETTINGS-DRAFT.md` (repo `claude-config`). Installed on the desktop 2026-12-21 with additions (git ask/deny rules, synced plugins off, two connectors blocked); the live `settings.json` is the current version. Goes with the "Instruction sources", "Network changes" and "Editing CLAUDE.md files" sections of `CLAUDE-Annex-DRAFT.md` / `CLAUDE-LIVE-BLOCK.md` (the rules for Claude) and the scripts in `~/.claude/hooks/` (the enforced part). Sensitive projects add `CLAUDE-SECURE.md` on top.
 
 Sources: Claude Code docs (memory, settings, permissions, hooks, security; checked 2026-12-19 against v2.1.353), OWASP LLM01:2025 and the Secure Coding with AI cheat sheet (section 6, rules files), Meta's Agents Rule of Two, Simon Willison's "lethal trifecta", CSA research note on instruction-file poisoning (2026-10).
 

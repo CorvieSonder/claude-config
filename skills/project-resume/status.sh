@@ -49,7 +49,8 @@ if [[ -f $todo ]]; then
   echo "open/done: $(grep -c '^[[:space:]]*- \[ \]' "$todo")/$(grep -ci '^[[:space:]]*- \[x\]' "$todo")"
   out="$(grep -E '^#|^[[:space:]]*- \[ \]' "$todo")"
   n="$(printf '%s\n' "$out" | wc -l | tr -d ' ')"
-  printf '%s\n' "$out" | head -60
+  # Long items are cut to 160 characters; the full text is in the TODO file.
+  printf '%s\n' "$out" | head -60 | awk 'length($0) > 160 { $0 = substr($0, 1, 157) "..." } { print }'
   [[ $n -gt 60 ]] && echo "... ($((n - 60)) more lines; read $todo only if needed)"
 else
   echo "(no $todo)"

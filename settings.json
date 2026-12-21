@@ -1,7 +1,13 @@
 {
   "enabledPlugins": {
     "achriom@synced": false,
-    "cc-plugin-you-should-know@builtin": true
+    "cc-plugin-you-should-know@builtin": true,
+    "studypath@synced": false,
+    "minecraft-modding@synced": false,
+    "agora-learning@synced": false,
+    "learning-framework@synced": false,
+    "obsidian-notes@synced": false,
+    "claude-md-management@synced": false
   },
   "theme": "dark",
   "autoMode": {
@@ -21,5 +27,90 @@
   "env": {
     "DISABLE_FEEDBACK_COMMAND": "1",
     "CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY": "1"
-  }
+  },
+  "pluginConfigs": {
+    "cc-plugin-agents-md@builtin": {
+      "options": {
+        "instructionFiles": "claude-md"
+      }
+    }
+  },
+  "claudeMdExcludes": [
+    "/home/sonders/CLAUDE.md",
+    "/home/sonders/Projects/CLAUDE.md",
+    "**/Downloads/**",
+    "**/node_modules/**",
+    "**/vendor/**",
+    "**/third_party/**",
+    "**/.git/**"
+  ],
+  "permissions": {
+    "ask": [
+      "Edit(//**/CLAUDE.md)",
+      "Edit(//**/CLAUDE.local.md)",
+      "Edit(//**/AGENTS.md)",
+      "Edit(//**/.claude/CLAUDE.md)",
+      "Edit(//**/.claude/settings.json)",
+      "Edit(//**/.claude/settings.local.json)",
+      "Edit(//**/.claude/rules/**)",
+      "Edit(//**/.claude/skills/**)",
+      "Edit(//**/.claude/agents/**)",
+      "Edit(//**/.claude/commands/**)",
+      "Edit(//**/.claude/hooks/**)",
+      "Edit(//**/.mcp.json)",
+      "Edit(//etc/**)",
+      "Edit(~/.ssh/**)",
+      "Bash(firewall-cmd *)",
+      "Bash(nft *)",
+      "Bash(iptables *)",
+      "Bash(nmcli *)",
+      "Bash(tailscale *)",
+      "Bash(ssh-keygen *)",
+      "Bash(systemctl *sshd*)",
+      "Bash(docker run *)",
+      "Bash(git push *--force*)",
+      "Bash(git push -f *)",
+      "Bash(git reset --hard*)",
+      "Bash(git clean *)",
+      "Skill(mcp__claude_ai_Kuliko_AI__*)"
+    ],
+    "deny": [
+      "Read(~/.ssh/id_*)",
+      "Read(~/.gnupg/**)",
+      "Read(//**/.env)",
+      "Read(//**/.env.*)",
+      "Bash(git push upstream*)",
+      "Bash(git * push upstream*)"
+    ]
+  },
+  "hooks": {
+    "InstructionsLoaded": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash ~/.claude/hooks/instructions-loaded.sh"
+          }
+        ]
+      }
+    ],
+    "ConfigChange": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash ~/.claude/hooks/config-change.sh"
+          }
+        ]
+      }
+    ]
+  },
+  "deniedMcpServers": [
+    {
+      "serverName": "claude.ai Kuliko AI"
+    },
+    {
+      "serverName": "claude.ai Play Sheet Music"
+    }
+  ]
 }
