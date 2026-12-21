@@ -9,6 +9,18 @@
     "obsidian-notes@synced": false,
     "claude-md-management@synced": false
   },
+  "skillOverrides": {
+    "anthropic-skills:android-widget-builder": "off",
+    "anthropic-skills:iphone-widget-builder": "off",
+    "anthropic-skills:morning": "off",
+    "anthropic-skills:import-memory": "off",
+    "anthropic-skills:google-workspace": "off",
+    "anthropic-skills:docs": "off",
+    "anthropic-skills:pptx": "off",
+    "anthropic-skills:computer-use": "off",
+    "anthropic-skills:built-in-browser": "off",
+    "anthropic-skills:deep-research": "user-invocable-only"
+  },
   "theme": "dark",
   "autoMode": {
     "environment": [
