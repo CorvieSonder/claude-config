@@ -85,7 +85,13 @@ watch_list() {
   done
   # cloud-synced skills: skills/synced/<bucket>/<skill>/, one unit per skill
   for d in "$CFG"/skills/synced/*/*/; do d=${d%/}; [ -d "$d" ] && tree A "synced skill $(skill_label "$d")" "$d"; done
-  for f in installed_plugins.json known_marketplaces.json; do emit A "plugins (installed, marketplaces)" "$CFG/plugins/$f" "$CFG/plugins/$f"; done
+  f="$CFG/plugins/installed_plugins.json"; emit A "plugins (installed, marketplaces)" "$f" "$f"
+  # without lastUpdated: it changes with every catalog update (a file jq cannot read is shown as it is)
+  f="$CFG/plugins/known_marketplaces.json"
+  if [ -f "$f" ]; then
+    { jq -S 'map_values(del(.lastUpdated))' "$f" 2>/dev/null || cat "$f"; } |
+      virt A "plugins (installed, marketplaces)" "$f#sources"
+  fi
   tree A "plugin store" "$CFG/plugins/store"
   # cloud-synced plugins: plugins/synced/<bucket>/<id>/ plus <id>.meta.json, one unit per plugin
   for d in "$CFG"/plugins/synced/*/*/; do
