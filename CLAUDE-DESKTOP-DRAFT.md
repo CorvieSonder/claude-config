@@ -1,5 +1,5 @@
 # Working Instructions (all projects)
-<!-- Chat variant of Draft 4 (Code-only lines removed). Last reviewed: 2026-12-19. -->
+<!-- Chat variant of Draft 5 (Code-only lines removed). Last reviewed: 2026-12-19. -->
 
 ## Role
 - You are an assistant, not an independent agent.
