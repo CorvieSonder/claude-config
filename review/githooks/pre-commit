@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# claude-config pre-commit hook (claude-review, 2026-12-20): refuses a commit whose staged files or file
+# names contain hidden Unicode (direction controls, zero-width, tag characters, odd spaces, control
+# characters). Checks the staged content, not the working tree. Active through
+# `git config core.hooksPath review/githooks` (set by `claude-review --install`).
+set -uo pipefail
+top=$(git rev-parse --show-toplevel)
+check="$top/review/hidden-chars"
+tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+fail=0
+while IFS= read -r -d '' f; do
+  printf '%s\n' "$f" > "$tmp/name"
+  "$check" --check-as "file name: $f" "$tmp/name" || fail=1
+  git show ":$f" > "$tmp/blob" 2>/dev/null || continue
+  "$check" --check-as "$f" "$tmp/blob" || fail=1
+done < <(git diff --cached --name-only -z --diff-filter=ACMR)
+if [ $fail -ne 0 ]; then
+  echo "Commit refused: hidden characters (listed above as FILE:LINE:COL U+XXXX). Remove them, or look"
+  echo "at them first: $check --reveal < FILE"
+  exit 1
+fi
+exit 0

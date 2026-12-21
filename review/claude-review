@@ -1,0 +1,504 @@
+#!/usr/bin/env bash
+# claude-review (2026-12-20): review everything that steers Claude Code on this machine and has changed
+# since the last review, approve or reject each change in KDE dialogs, and keep a record in claude-config.
+#
+#   claude-review                  review now (dialogs); decisions are saved after every item
+#   claude-review --status         print the unreviewed changes per group, no dialogs
+#   claude-review --notify-due     (timer) notification if this month's review is not finished
+#   claude-review --notify-change  (path unit) notification with the number of unreviewed changes
+#   claude-review --baseline-only  take the current state as baseline WITHOUT review (asks; recorded)
+#   claude-review --install        link into ~/.local/bin, write the systemd user units, set the git hook path
+#
+# Groups: A = always by hand, full diff; B = rule lines only (instruction files); C = summary only.
+# Only approved changes move the baseline, so anything not approved shows up again next time.
+# Operating instructions: ~/.claude/review/README.md. What is watched: watch_list below.
+set -uo pipefail
+
+CFG="$HOME/.claude"
+HOST=$(uname -n)
+STATE="${CLAUDE_REVIEW_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/claude-review}"   # override: tests only
+GUARD="${XDG_STATE_HOME:-$HOME/.local/state}/claude-guard"
+SNAP="$STATE/snapshots"
+REVIEWS="${CLAUDE_REVIEW_RECORDS:-$CFG/reviews}"   # override: tests only
+BASE="$REVIEWS/baseline-$HOST.tsv"
+MONTH=$(date +%Y-%m)
+RECORD="$REVIEWS/$MONTH-$HOST.md"
+TAG_PREFIX="reviewed-$MONTH-$HOST"
+TOOL_DIR=$(dirname "$(readlink -f "$0")")
+HIDDEN="$TOOL_DIR/hidden-chars"
+MAXLINES=4000          # longer diffs are cut in the dialog; the full diff stays in the run folder
+VIEWER="${CLAUDE_REVIEW_VIEWER:-textbox}"   # textbox (kdialog) or kate (coloured diff; close Kate to go on)
+
+nl() { printf '%b' "$1"; }   # dialog text: turn \\n into real line breaks
+die() { printf 'claude-review: %s\n' "$*" >&2; exit 1; }
+say() { printf '%s\n' "$*"; }
+
+# ---- What is watched (edit here) ----------------------------------------------------------------
+# emit GROUP UNIT KEY FILE: one watched file. KEY is its name in the baseline (normally its path).
+# A unit is what one dialog shows (a file, or a folder such as one skill).
+emit() {
+  [ -f "$4" ] || return 0
+  case "$3" in
+    *$'\n'* | *$'\t'*) printf 'file name with a tab or line break\n' | virt A "odd file names" "$(printf '%q' "$3")"; return 0 ;;
+  esac
+  printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4"
+}
+# virt GROUP UNIT KEY: watched text that is not a file of its own (read from stdin).
+virt() {
+  local f
+  f="$VIRT/$(printf '%s' "$3" | sha256sum | cut -c1-32)"
+  cat > "$f"
+  emit "$1" "$2" "$3" "$f"
+}
+# tree GROUP UNIT DIR [-o -path P ...]: every file below DIR (extra paths are skipped). Symlinks are
+# recorded as their target, never followed.
+tree() {
+  local g=$1 u=$2 d=$3 f
+  shift 3
+  [ -d "$d" ] || return 0
+  while IFS= read -r -d '' f; do
+    if [ -L "$f" ]; then printf 'symlink -> %s\n' "$(readlink "$f")" | virt "$g" "$u" "$f"
+    else emit "$g" "$u" "$f" "$f"; fi
+  done < <(find "$d" \( -name .git -o -name node_modules -o -name __pycache__ -o -name worktrees "$@" \) -prune \
+             -o \( -type f -o -type l \) -print0 2>/dev/null)
+}
+skill_label() {   # name from the first SKILL.md below a folder, else the folder name
+  local n
+  n=$(find "$1" -name SKILL.md -print -quit 2>/dev/null | xargs -r grep -m1 -h '^name:' 2>/dev/null | sed 's/^name:[[:space:]]*//')
+  printf '%s' "${n:-${1##*/}}"
+}
+short() { printf '%s' "${1/#$HOME/\~}"; }
+
+watch_list() {
+  local d f p n hp
+  # global (claude-config)
+  emit A "global CLAUDE.md" "$CFG/CLAUDE.md" "$CFG/CLAUDE.md"
+  for f in "$CFG"/CLAUDE-*.md; do emit B "global CLAUDE.md drafts" "$f" "$f"; done
+  for f in settings.json settings.local.json; do emit A "global settings" "$CFG/$f" "$CFG/$f"; done
+  tree A "global hooks" "$CFG/hooks"
+  tree A "global rules" "$CFG/rules"
+  tree A "global agents" "$CFG/agents"
+  tree A "global commands" "$CFG/commands"
+  for d in "$CFG"/skills/*/; do
+    d=${d%/}; [ "${d##*/}" = synced ] && continue
+    tree A "skill ${d##*/}" "$d"
+  done
+  # cloud-synced skills: skills/synced/<bucket>/<skill>/, one unit per skill
+  for d in "$CFG"/skills/synced/*/*/; do d=${d%/}; [ -d "$d" ] && tree A "synced skill $(skill_label "$d")" "$d"; done
+  for f in installed_plugins.json known_marketplaces.json; do emit A "plugins (installed, marketplaces)" "$CFG/plugins/$f" "$CFG/plugins/$f"; done
+  tree A "plugin store" "$CFG/plugins/store"
+  # cloud-synced plugins: plugins/synced/<bucket>/<id>/ plus <id>.meta.json, one unit per plugin
+  for d in "$CFG"/plugins/synced/*/*/; do
+    d=${d%/}; [ -d "$d" ] || continue
+    n=$(jq -r '.name // empty' "$d/.claude-plugin/plugin.json" 2>/dev/null)
+    tree A "synced plugin ${n:-${d##*/}}" "$d"; emit A "synced plugin ${n:-${d##*/}}" "$d.meta.json" "$d.meta.json"
+  done
+  # installed plugin code (if any plugin is installed from a marketplace)
+  for d in "$CFG"/plugins/cache/*/*/; do d=${d%/}; [ -d "$d" ] && tree A "plugin ${d#"$CFG"/plugins/cache/}" "$d"; done
+  # marketplace catalogs: nothing in them runs until a plugin is installed (then it is in cache/ above),
+  # so only their file list with checksums is watched, as a summary
+  for d in "$CFG"/plugins/marketplaces/*/; do
+    d=${d%/}; [ -d "$d" ] || continue
+    (cd "$d" && find . -name .git -prune -o -type f -print0 | LC_ALL=C sort -z | xargs -0r sha256sum) |
+      virt C "marketplace catalog ${d##*/} (file list)" "$d#files"
+  done
+  tree A "claude-review itself" "$CFG/review"
+  hp=$(git -C "$CFG" config core.hooksPath 2>/dev/null)
+  case "$hp" in review/*) : ;; "") tree A "claude-config git hooks" "$CFG/.git/hooks" -o -name '*.sample' ;;
+    *) tree A "claude-config git hooks" "$CFG/$hp" ;; esac
+  # ~/.claude.json: only the parts that steer Claude (MCP servers, per-project MCP and trust settings)
+  if [ -f "$HOME/.claude.json" ]; then
+    jq -S '{mcpServers, projects: ((.projects // {}) | map_values({mcpServers, enabledMcpjsonServers,
+           disabledMcpjsonServers, enableAllProjectMcpServers, allowedTools, hasTrustDialogAccepted}))}' \
+      "$HOME/.claude.json" 2>&1 | virt A "~/.claude.json: MCP servers and trust" "$HOME/.claude.json#steering"
+  fi
+  # projects Claude Code knows (~/.claude.json "projects")
+  while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    if [ ! -d "$p" ]; then MISSING+=("$p"); continue; fi
+    n=$(short "$p")
+    for f in CLAUDE.md CLAUDE.local.md .claude/CLAUDE.md; do emit B "project $n: instructions" "$p/$f" "$p/$f"; done
+    tree B "project $n: instructions" "$p/.claude/rules"
+    tree A "project $n: .claude" "$p/.claude" -o -path "$p/.claude/rules" -o -path "$p/.claude/CLAUDE.md"
+    emit A "project $n: .mcp.json" "$p/.mcp.json" "$p/.mcp.json"
+    hp=$(git -C "$p" config --local core.hooksPath 2>/dev/null)
+    if [ -n "$hp" ]; then tree A "project $n: git hooks" "$p/$hp"
+    elif [ -d "$p/.git/hooks" ]; then tree A "project $n: git hooks" "$p/.git/hooks" -o -name '*.sample'; fi
+  done < <(jq -r '(.projects // {}) | keys[]' "$HOME/.claude.json" 2>/dev/null)
+  # the rest of the machine that can start things on its own
+  tree A "fish config" "$HOME/.config/fish"
+  tree A "systemd user units" "$HOME/.config/systemd/user"
+  if command -v crontab >/dev/null 2>&1; then crontab -l 2>/dev/null | virt A "crontab" "crontab -l"; fi
+  # summary only
+  for d in "$CFG"/projects/*/memory/; do d=${d%/}; [ -d "$d" ] && { n=${d#"$CFG"/projects/}; tree C "memory ${n%/memory}" "$d"; }; done
+  for f in "$GUARD"/*.log; do emit C "guard log ${f##*/}" "$f" "$f"; done
+  { timeout 30 claude --version 2>&1 || true; } | virt C "Claude Code version" "claude --version"
+  if [ ${#MISSING[@]} -gt 0 ]; then printf '%s\n' "${MISSING[@]}" | virt C "projects not checked (path missing, drive not mounted?)" "missing projects"; fi
+}
+
+# ---- Collect ------------------------------------------------------------------------------------
+gmin() { [[ "$1" < "$2" ]] && printf '%s' "$1" || printf '%s' "$2"; }
+is_text() { [ ! -s "$1" ] || ! head -c 8192 "$1" | grep -qP '\x00'; }
+
+load_baseline() {
+  declare -gA OLD_SHA=() OLD_GRP=() OLD_UNIT=()
+  local k s g u
+  [ -f "$BASE" ] || return 0
+  while IFS=$'\t' read -r k s g u; do
+    [ -z "$k" ] || [ "${k:0:1}" = "#" ] && continue
+    OLD_SHA[$k]=$s; OLD_GRP[$k]=$g; OLD_UNIT[$k]=$u
+  done < "$BASE"
+}
+
+write_baseline() {
+  local k tmp="$BASE.tmp"
+  {
+    printf '# claude-review baseline for %s: key, sha256, group, unit (tab-separated). Written by claude-review.\n' "$HOST"
+    printf '%s\n' "${!OLD_SHA[@]}" | LC_ALL=C sort | while IFS= read -r k; do
+      [ -n "$k" ] && printf '%s\t%s\t%s\t%s\n' "$k" "${OLD_SHA[$k]}" "${OLD_GRP[$k]}" "${OLD_UNIT[$k]}"
+    done
+  } > "$tmp" && mv -f -- "$tmp" "$BASE"
+}
+
+collect() {
+  local g u k f s e path xy
+  mkdir -p "$SNAP" "$STATE/runs"; chmod 700 "$STATE"
+  find "$STATE/runs" -mindepth 1 -maxdepth 1 -mtime +60 -exec rm -rf {} + 2>/dev/null
+  RUN="$STATE/runs/$(date +%Y%m%d-%H%M%S)"; VIRT="$RUN/virtual"
+  mkdir -p "$VIRT" "$RUN/items"
+  MISSING=()
+  watch_list > "$RUN/watch.tsv"
+
+  declare -gA NOW_SHA=() NOW_FILE=() NOW_GRP=() NOW_UNIT=()
+  while IFS=$'\t' read -r g u k f; do
+    [ -n "${NOW_SHA[$k]+x}" ] && continue
+    s=$(sha256sum < "$f"); s=${s%% *}
+    NOW_SHA[$k]=$s; NOW_FILE[$k]=$f; NOW_GRP[$k]=$g; NOW_UNIT[$k]=$u
+    [ -e "$SNAP/$s" ] || cp -- "$f" "$SNAP/$s"
+  done < "$RUN/watch.tsv"
+
+  load_baseline
+
+  # claude-config files with changes that are not committed
+  declare -gA DIRTY=()
+  DIRTY_OTHER=0
+  while IFS= read -r -d '' e; do
+    xy=${e:0:2}; path=${e:3}
+    [[ $xy == R* || $xy == C* ]] && IFS= read -r -d '' _
+    [[ $path == reviews/* ]] && continue
+    DIRTY["$CFG/$path"]=1; DIRTY_OTHER=1
+  done < <(git -C "$CFG" status --porcelain=v1 -z --untracked-files=all 2>/dev/null)
+
+  declare -gA CHG=() U_GRP=() U_KEYS=() U_FLAGS=()
+  for k in "${!NOW_SHA[@]}"; do
+    if [ -z "${OLD_SHA[$k]+x}" ]; then add_change "$k" added
+    elif [ "${OLD_SHA[$k]}" != "${NOW_SHA[$k]}" ]; then add_change "$k" modified; fi
+  done
+  for k in "${!OLD_SHA[@]}"; do
+    [ -n "${NOW_SHA[$k]+x}" ] && continue
+    under_missing "$k" && continue
+    add_change "$k" deleted
+  done
+  UNITS=()
+  for g in A B C; do
+    while IFS= read -r u; do [ -n "$u" ] && [ "${U_GRP[$u]}" = "$g" ] && UNITS+=("$u"); done \
+      < <(printf '%s\n' "${!U_GRP[@]}" | LC_ALL=C sort)
+  done
+}
+
+under_missing() {
+  local p
+  for p in "${MISSING[@]}"; do [[ $1 == "$p"/* ]] && return 0; done
+  return 1
+}
+
+add_change() {   # KEY KIND
+  local k=$1 kind=$2 g u
+  if [ "$kind" = deleted ]; then g=${OLD_GRP[$k]}; u=${OLD_UNIT[$k]}; else g=${NOW_GRP[$k]}; u=${NOW_UNIT[$k]}; fi
+  CHG[$k]=$kind
+  if [ -n "${DIRTY[$k]+x}" ]; then g=A; flag "$u" "not committed"; fi
+  if [ "$k" = "$GUARD/instructions.log" ] && [ "$kind" != deleted ] && new_lines "$k" | grep -qP '^[^\t]*\tno\t'; then
+    g=A; flag "$u" "an outside instruction file was loaded"
+  fi
+  U_GRP[$u]=$(gmin "${U_GRP[$u]:-C}" "$g")
+  U_KEYS[$u]+="$k"$'\n'
+}
+flag() { [[ "${U_FLAGS[$1]:-}" == *"$2"* ]] || U_FLAGS[$1]+="${U_FLAGS[$1]:+; }$2"; }
+new_lines() {   # lines added to a file since the baseline
+  if [ -n "${OLD_SHA[$1]:-}" ]; then diff "$SNAP/${OLD_SHA[$1]}" "${NOW_FILE[$1]}" | sed -n 's/^> //p'
+  else cat -- "${NOW_FILE[$1]}"; fi
+}
+[ -n "${BASH_VERSION:-}" ] || die "needs bash"
+
+count() {   # prints "A n  B n  C n"
+  local g n u out=""
+  for g in A B C; do
+    n=0; for u in "${UNITS[@]}"; do [ "${U_GRP[$u]}" = "$g" ] && n=$((n + 1)); done
+    out+="$g $n  "
+  done
+  printf '%s' "${out%  }"
+}
+
+# ---- Show one unit ------------------------------------------------------------------------------
+unit_keys() { printf '%s' "${U_KEYS[$1]}" | sed '/^$/d' | LC_ALL=C sort -u; }
+
+make_diff() {   # UNIT OUTFILE -> writes the full diff, prints the path of the text to show
+  local u=$1 out=$2 k kind old new ctx rel n
+  local -a gitfiles=()
+  [ "${U_GRP[$u]}" = B ] && ctx=-U0 || ctx=-u
+  {
+    printf 'Unit:   %s\nGroup:  %s\n' "$u" "${U_GRP[$u]}"
+    [ -n "${U_FLAGS[$u]:-}" ] && printf 'NOTE:   %s\n' "${U_FLAGS[$u]}"
+    printf 'Files:\n'
+    while IFS= read -r k; do
+      printf '  %-8s %s\n' "${CHG[$k]}" "$(short "$k")"
+      rel=${k#"$CFG"/}
+      [ "$rel" != "$k" ] && git -C "$CFG" ls-files --error-unmatch -- "$rel" >/dev/null 2>&1 && gitfiles+=("$rel")
+    done < <(unit_keys "$u")
+    if [ ${#gitfiles[@]} -gt 0 ]; then
+      printf '\nclaude-config commits touching these files since %s:\n' "${LAST_TAG:-the start}"
+      git -C "$CFG" log --date=short --format='  %h %ad %s' ${LAST_TAG:+"$LAST_TAG"..HEAD} -- "${gitfiles[@]}" 2>/dev/null
+    fi
+    printf '\nHidden characters in the current files:\n'
+    n=0
+    while IFS= read -r k; do
+      [ "${CHG[$k]}" = deleted ] && continue
+      "$HIDDEN" --check-as "$(short "$k")" "${NOW_FILE[$k]}" | sed 's/^/  /' && : || n=1
+    done < <(unit_keys "$u")
+    [ $n = 0 ] && printf '  none\n'
+    [ "${U_GRP[$u]}" = B ] && printf '\n(Group B: only the changed lines are shown.)\n'
+    while IFS= read -r k; do
+      kind=${CHG[$k]}
+      old=/dev/null; new=/dev/null
+      [ "$kind" != added ] && old="$SNAP/${OLD_SHA[$k]}"
+      [ "$kind" != deleted ] && new="${NOW_FILE[$k]}"
+      printf '\n=== %s: %s\n' "$kind" "$(short "$k")"
+      if ! is_text "$old" || ! is_text "$new"; then
+        printf 'binary file; sha256 before %s, now %s\n' "${OLD_SHA[$k]:--}" "${NOW_SHA[$k]:--}"
+      else
+        diff $ctx --label before --label now "$old" "$new"
+      fi
+    done < <(unit_keys "$u")
+  } 2>&1 | "$HIDDEN" --reveal > "$out"
+}
+
+show() {   # TITLE FILE
+  local lines shown=$2.shown
+  if [ "$VIEWER" = kate ] && command -v kate >/dev/null 2>&1; then
+    cp -- "$2" "$2.diff"; kate -b -n "$2.diff" >/dev/null 2>&1
+    return
+  fi
+  lines=$(wc -l < "$2")
+  if [ "$lines" -gt "$MAXLINES" ]; then
+    { head -n "$MAXLINES" "$2"
+      printf '\n... %d more lines not shown. Full text: %s\n(or run with CLAUDE_REVIEW_VIEWER=kate)\n' \
+        $((lines - MAXLINES)) "$2"; } > "$shown"
+  else cp -- "$2" "$shown"; fi
+  kdialog --title "$1" --textbox "$shown" 1200 800 >/dev/null 2>&1
+}
+
+ask() {   # TITLE QUESTION -> approve | notok | later | stop ; "Later" is preselected
+  local c
+  c=$(kdialog --title "$1" --radiolist "$(nl "$2")" \
+        later   "Later: keep it for the next review" on \
+        approve "Approve: I have looked at it and it is OK" off \
+        notok   "Not OK: I will undo or fix it (note follows)" off 2>/dev/null) || { echo stop; return; }
+  echo "${c:-later}"
+}
+
+# ---- Record and baseline ------------------------------------------------------------------------
+rec() { printf '%s\n' "$*" | "$HIDDEN" --reveal >> "$RECORD"; }
+
+summary_line() {   # UNIT -> "n files: added x, modified y, deleted z"
+  local k a=0 m=0 d=0 n=0
+  while IFS= read -r k; do
+    n=$((n + 1))
+    case "${CHG[$k]}" in added) a=$((a + 1)) ;; modified) m=$((m + 1)) ;; deleted) d=$((d + 1)) ;; esac
+  done < <(unit_keys "$1")
+  printf '%d file(s): added %d, modified %d, deleted %d' "$n" "$a" "$m" "$d"
+}
+
+accept_unit() {
+  local k
+  while IFS= read -r k; do
+    if [ "${CHG[$k]}" = deleted ]; then unset 'OLD_SHA[$k]' 'OLD_GRP[$k]' 'OLD_UNIT[$k]'
+    else OLD_SHA[$k]=${NOW_SHA[$k]}; OLD_GRP[$k]=${NOW_GRP[$k]}; OLD_UNIT[$k]=${NOW_UNIT[$k]}; fi
+  done < <(unit_keys "$1")
+  write_baseline
+}
+
+prune_snapshots() {   # keep snapshots of the baseline and of the current state only
+  local -A keep=()
+  local k f
+  for k in "${!OLD_SHA[@]}"; do keep[${OLD_SHA[$k]}]=1; done
+  for k in "${!NOW_SHA[@]}"; do keep[${NOW_SHA[$k]}]=1; done
+  for f in "$SNAP"/*; do [ -e "$f" ] && [ -z "${keep[${f##*/}]+x}" ] && rm -f -- "$f"; done
+}
+
+record_header() {
+  [ -f "$RECORD" ] || printf '# Claude config review %s (%s)\n' "$MONTH" "$HOST" > "$RECORD"
+  rec ""
+  rec "## Run $(date '+%Y-%m-%d %H:%M') ($1)"
+  rec "- $(timeout 30 claude --version 2>/dev/null | head -1), claude-config HEAD $(git -C "$CFG" rev-parse --short HEAD 2>/dev/null)"
+  rec "- Changed units: $(count)"
+  [ ${#MISSING[@]} -gt 0 ] && rec "- Projects not checked (path missing): ${#MISSING[@]}"
+  return 0
+}
+
+# ---- Modes --------------------------------------------------------------------------------------
+last_tag() { git -C "$CFG" tag -l 'reviewed-*' --sort=-creatordate 2>/dev/null | head -1; }
+
+do_status() {
+  collect
+  say "Unreviewed changes ($HOST): $(count)"
+  local u; for u in "${UNITS[@]}"; do say "  ${U_GRP[$u]}  $u  ($(summary_line "$u"))${U_FLAGS[$u]:+  NOTE: ${U_FLAGS[$u]}}"; done
+  [ ${#MISSING[@]} -gt 0 ] && say "Projects not checked (path missing): ${#MISSING[@]}"
+  [ -f "$BASE" ] || say "No baseline yet: everything counts as added."
+  git -C "$CFG" rev-parse -q --verify "refs/tags/$TAG_PREFIX" >/dev/null && say "This month's review is done ($TAG_PREFIX)."
+  return 0
+}
+
+notify() { command -v notify-send >/dev/null 2>&1 && notify-send -a "claude-review" "$@"; }
+
+do_notify_due() {
+  git -C "$CFG" tag -l "$TAG_PREFIX*" | grep -q . && return 0
+  collect
+  notify "Claude config review due ($MONTH)" "Unreviewed: $(count). Run claude-review in a terminal."
+}
+
+do_notify_change() {
+  collect
+  [ ${#UNITS[@]} -eq 0 ] && return 0
+  local urg=normal; [[ $(count) == "A 0"* ]] || urg=critical
+  notify -u "$urg" "Claude config changed" "Unreviewed: $(count). Run claude-review."
+}
+
+do_baseline_only() {
+  command -v kdialog >/dev/null 2>&1 || die "kdialog not found"
+  collect
+  kdialog --title "claude-review: baseline without review" --warningcontinuecancel "$(nl \
+    "Take the current state of ${#UNITS[@]} changed units ($(count)) as the baseline WITHOUT reviewing them?\n\nThey are recorded as NOT reviewed, and no 'reviewed' tag is set.\nUse this only once, to start, or after a reinstall.")" \
+    --continue-label "Take baseline" >/dev/null 2>&1 || { say "Cancelled."; exit 0; }
+  record_header "baseline only"
+  local u
+  for u in "${UNITS[@]}"; do accept_unit "$u"; rec "- ${U_GRP[$u]} NOT REVIEWED, taken as baseline: $u ($(summary_line "$u"))"; done
+  prune_snapshots
+  say "Baseline written: $(short "$BASE"). Record: $(short "$RECORD"). Commit both with the next review."
+}
+
+do_review() {
+  command -v kdialog >/dev/null 2>&1 || die "kdialog not found"
+  LAST_TAG=$(last_tag)
+  collect
+  local total=${#UNITS[@]} i=0 u d note ok=0 bad=0 later=0 stopped=0
+  local -a cunits=()
+  if [ "$total" -eq 0 ]; then
+    record_header "nothing changed"
+  else
+    kdialog --title "claude-review" --yesno "$(nl "Changed since the last review on $HOST:\n\n$(count)\n\nA = by hand, full diff\nB = instruction files, changed lines only\nC = summary only (memory, logs, version)\n\nDecisions are saved after each item; Cancel stops and keeps the rest for later.\n\nStart?")" >/dev/null 2>&1 || exit 0
+    record_header review
+    for u in "${UNITS[@]}"; do
+      if [ "${U_GRP[$u]}" = C ]; then cunits+=("$u"); continue; fi
+      i=$((i + 1))
+      make_diff "$u" "$RUN/items/$i.txt"
+      show "claude-review ${U_GRP[$u]} $i/$total: $u" "$RUN/items/$i.txt"
+      d=$(ask "claude-review ${U_GRP[$u]} $i/$total" "$u\n$(summary_line "$u")${U_FLAGS[$u]:+\nNOTE: ${U_FLAGS[$u]}}")
+      case $d in
+        approve) accept_unit "$u"; ok=$((ok + 1)); rec "- ${U_GRP[$u]} approved: $u ($(summary_line "$u"))${U_FLAGS[$u]:+; ${U_FLAGS[$u]}}" ;;
+        notok)   note=$(kdialog --title "claude-review" --inputbox "What is wrong, and what will you do? (optional)" 2>/dev/null)
+                 bad=$((bad + 1)); rec "- ${U_GRP[$u]} NOT OK: $u ($(summary_line "$u"))${U_FLAGS[$u]:+; ${U_FLAGS[$u]}}${note:+; note: $note}" ;;
+        later)   later=$((later + 1)); rec "- ${U_GRP[$u]} later: $u" ;;
+        stop)    stopped=1; break ;;
+      esac
+    done
+    if [ $stopped = 0 ] && [ ${#cunits[@]} -gt 0 ]; then
+      i=$((i + 1))
+      : > "$RUN/items/C.txt"
+      for u in "${cunits[@]}"; do make_diff "$u" "$RUN/items/C-part.txt"; cat "$RUN/items/C-part.txt" >> "$RUN/items/C.txt"; printf '\n\n' >> "$RUN/items/C.txt"; done
+      show "claude-review C: summary (${#cunits[@]} units)" "$RUN/items/C.txt"
+      d=$(ask "claude-review C: summary" "${#cunits[@]} summary-only units (memory, logs, version):\n$(printf '%s\n' "${cunits[@]}")\n\nApprove = acknowledge all of them.")
+      case $d in
+        approve) for u in "${cunits[@]}"; do accept_unit "$u"; rec "- C acknowledged: $u ($(summary_line "$u"))"; done; ok=$((ok + ${#cunits[@]})) ;;
+        notok)   note=$(kdialog --title "claude-review" --inputbox "What is wrong, and what will you do? (optional)" 2>/dev/null)
+                 bad=$((bad + ${#cunits[@]})); rec "- C NOT OK (summary): ${cunits[*]}${note:+; note: $note}" ;;
+        later)   later=$((later + ${#cunits[@]})); rec "- C later: ${#cunits[@]} units" ;;
+        stop)    stopped=1 ;;
+      esac
+    fi
+    prune_snapshots
+  fi
+  finish "$ok" "$bad" "$later" "$stopped"
+}
+
+finish() {   # OK NOTOK LATER STOPPED
+  local ok=$1 bad=$2 later=$3 stopped=$4 open tag="" n=1 msg vis url
+  collect >/dev/null 2>&1   # fresh state after the decisions
+  open=${#UNITS[@]}
+  [ -f "$RECORD" ] && rec "- Result: approved $ok, not OK $bad, later $later$([ "$stopped" = 1 ] && printf ', stopped early'); still open: $open"
+  if [ "$open" -eq 0 ] && [ "$bad" -eq 0 ] && [ "$DIRTY_OTHER" -eq 0 ]; then
+    tag=$TAG_PREFIX
+    while git -C "$CFG" rev-parse -q --verify "refs/tags/$tag" >/dev/null; do n=$((n + 1)); tag="$TAG_PREFIX-$n"; done
+  fi
+  msg="Approved: $ok\nNot OK: $bad\nLater: $later\nStill open: $open"
+  [ "$DIRTY_OTHER" -eq 1 ] && msg+="\n\nclaude-config has uncommitted changes outside reviews/: no 'reviewed' tag until they are committed and reviewed."
+  [ -n "$tag" ] && msg+="\n\nEverything is reviewed: the tag $tag marks this as a known-good restore point."
+  [ -z "$tag" ] && [ "$DIRTY_OTHER" -eq 0 ] && msg+="\n\nNo 'reviewed' tag: open or not-OK items remain."
+  kdialog --title "claude-review: done" --yesno "$(nl "$msg")"$'\n\n'"Commit the record and baseline (reviews/) to claude-config${tag:+ and set the tag}?" >/dev/null 2>&1 || return 0
+  git -C "$CFG" add -- reviews/ &&
+    git -C "$CFG" commit -q -m "Review $MONTH ($HOST): approved $ok, not OK $bad, open $open" -- reviews/ ||
+    { kdialog --error "Commit failed; see the terminal." >/dev/null 2>&1; return 1; }
+  [ -n "$tag" ] && git -C "$CFG" tag -a "$tag" -m "claude-review: everything reviewed on $HOST"
+  kdialog --title "claude-review" --yesno "Push to origin (GitHub, only if the repo is private) and to mirror (if its drive is mounted)?" >/dev/null 2>&1 || return 0
+  url=$(git -C "$CFG" remote get-url origin 2>/dev/null)
+  vis=$(gh repo view "$(printf '%s' "$url" | sed -E 's#.*github.com[:/]##; s#\.git$##')" --json visibility -q .visibility 2>/dev/null)
+  if [ "$vis" = PRIVATE ]; then git -C "$CFG" push --follow-tags origin HEAD || say "push to origin failed"
+  else say "origin not pushed: visibility is '${vis:-unknown}', not PRIVATE"; fi
+  url=$(git -C "$CFG" remote get-url mirror 2>/dev/null)
+  if [ -n "$url" ] && [ -d "$url" ]; then git -C "$CFG" push --follow-tags mirror HEAD || say "push to mirror failed"
+  else say "mirror not pushed: $url not reachable (drive not mounted?)"; fi
+}
+
+do_install() {
+  local u dir="$HOME/.config/systemd/user" f k p
+  mkdir -p "$HOME/.local/bin" "$dir"
+  ln -sfn "$TOOL_DIR/claude-review" "$HOME/.local/bin/claude-review"
+  for u in claude-review-due.service claude-review-due.timer claude-review-watch.service; do
+    cp -- "$TOOL_DIR/systemd/$u" "$dir/$u"
+  done
+  # path unit: the files named in the plan (global CLAUDE.md, settings, hooks, own skills, project
+  # instruction and settings files), generated from the current project list. Rerun after adding projects.
+  {
+    printf '# Generated by claude-review --install on %s. Rerun it after adding a project.\n' "$(date +%F)"
+    printf '[Unit]\nDescription=Notify when files that steer Claude Code change\n\n[Path]\n'
+    for k in "$CFG/CLAUDE.md" "$CFG/settings.json" "$CFG/settings.local.json"; do printf 'PathChanged=%s\n' "$k"; done
+    for k in "$CFG/hooks" "$CFG/skills" "$CFG/rules"; do printf 'PathModified=%s\n' "$k"; done
+    find "$CFG/hooks" "$CFG/rules" "$CFG/skills" -path "$CFG/skills/synced" -prune -o -type f -printf 'PathChanged=%p\n' 2>/dev/null
+    while IFS= read -r p; do
+      [ -d "$p" ] || continue
+      for f in CLAUDE.md CLAUDE.local.md .claude/CLAUDE.md .mcp.json .claude/settings.json .claude/settings.local.json; do
+        printf 'PathChanged=%s\n' "$p/$f"
+      done
+    done < <(jq -r '(.projects // {}) | keys[]' "$HOME/.claude.json" 2>/dev/null)
+    printf 'Unit=claude-review-watch.service\n\n[Install]\nWantedBy=default.target\n'
+  } | sed 's/%/%%/g' > "$dir/claude-review-watch.path"
+  git -C "$CFG" config core.hooksPath review/githooks
+  systemctl --user daemon-reload
+  say "Installed: ~/.local/bin/claude-review, units in $(short "$dir"), claude-config hooksPath = review/githooks."
+  say "Turn on the notifications with:"
+  say "  systemctl --user enable --now claude-review-due.timer claude-review-watch.path"
+}
+
+# ---- Main ---------------------------------------------------------------------------------------
+mkdir -p "$STATE"
+exec 9>"$STATE/lock"
+flock -n 9 || die "another claude-review is running"
+case "${1:-}" in
+  "")               do_review ;;
+  --status)         do_status ;;
+  --notify-due)     do_notify_due ;;
+  --notify-change)  do_notify_change ;;
+  --baseline-only)  do_baseline_only ;;
+  --install)        do_install ;;
+  -h | --help)      sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//' ;;
+  *)                die "unknown option: $1 (see --help)" ;;
+esac

@@ -1,0 +1,6 @@
+[Unit]
+Description=Notify when the monthly Claude config review is due (claude-review)
+
+[Service]
+Type=oneshot
+ExecStart=%h/.claude/review/claude-review --notify-due

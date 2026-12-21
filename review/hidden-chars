@@ -1,0 +1,66 @@
+#!/usr/bin/env perl
+# hidden-chars (2026-12-20, part of claude-review): find or reveal characters a reviewer cannot see:
+# direction controls (Trojan Source, CVE-2021-42574), zero-width and invisible characters, Unicode tag
+# characters (ASCII smuggling), variation selectors, odd spaces, control characters (incl. terminal ESC),
+# private-use code points and invalid UTF-8 (shown as U+FFFD).
+# Code point list taken from ghostglyph, hidden-char-scan and check-unicode (2026).
+#
+#   hidden-chars --check FILE...          list findings as FILE:LINE:COL U+XXXX; exit 1 if any
+#   hidden-chars --check-as LABEL FILE    same, but report the file as LABEL
+#   hidden-chars --reveal                 copy stdin to stdout, each such character written as <U+XXXX>
+# Files with a NUL byte in their first 8 KiB count as binary and are skipped.
+use strict;
+use warnings;
+use Encode qw(decode FB_DEFAULT);
+
+my $re = qr/[\x{0000}-\x{0008}\x{000B}\x{000C}\x{000E}-\x{001F}\x{007F}-\x{00A0}\x{00AD}\x{034F}\x{061C}\x{115F}\x{1160}\x{17B4}\x{17B5}\x{180E}\x{2000}-\x{200F}\x{2028}-\x{202F}\x{205F}-\x{206F}\x{3000}\x{3164}\x{FE00}-\x{FE0F}\x{FEFF}\x{FFA0}\x{FFF9}-\x{FFFD}\x{E000}-\x{F8FF}\x{E0000}-\x{E007F}\x{E0100}-\x{E01EF}\x{F0000}-\x{10FFFF}]/;
+
+binmode STDOUT, ':encoding(UTF-8)';
+my $mode = shift @ARGV // '';
+
+if ($mode eq '--reveal') {
+    binmode STDIN, ':raw';
+    while (my $line = <STDIN>) {
+        my $t = decode('UTF-8', $line, FB_DEFAULT);
+        $t =~ s/($re)/sprintf('<U+%04X>', ord $1)/ge;
+        print $t;
+    }
+    exit 0;
+}
+
+my @jobs;
+if ($mode eq '--check') {
+    @jobs = map { [$_, $_] } @ARGV;
+} elsif ($mode eq '--check-as' && @ARGV == 2) {
+    @jobs = ([$ARGV[0], $ARGV[1]]);
+} else {
+    print STDERR "usage: hidden-chars --check FILE... | --check-as LABEL FILE | --reveal\n";
+    exit 2;
+}
+
+my $found = 0;
+for my $job (@jobs) {
+    my ($label, $file) = @$job;
+    $label = decode('UTF-8', $label, FB_DEFAULT);
+    $label =~ s/($re)/sprintf('<U+%04X>', ord $1)/ge;   # a hidden character in the name itself
+    open(my $fh, '<:raw', $file) or do { print STDERR "hidden-chars: cannot read $label\n"; next };
+    read($fh, my $head, 8192);
+    if (defined $head && index($head, "\0") >= 0) { close $fh; next; }
+    seek($fh, 0, 0);
+    my $n = 0;
+    while (my $line = <$fh>) {
+        $n++;
+        my $t = decode('UTF-8', $line, FB_DEFAULT);
+        $t =~ s/\r?\n\z//;
+        my $first_bom_ok = ($n == 1);
+        while ($t =~ /($re)/g) {
+            my $cp = ord $1;
+            my $col = pos($t);
+            next if $first_bom_ok && $cp == 0xFEFF && $col == 1;   # BOM at the very start is allowed
+            printf "%s:%d:%d U+%04X\n", $label, $n, $col, $cp;
+            $found = 1;
+        }
+    }
+    close $fh;
+}
+exit $found;

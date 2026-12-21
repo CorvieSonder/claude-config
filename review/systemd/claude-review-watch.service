@@ -1,0 +1,8 @@
+[Unit]
+Description=Notify about changed Claude Code config (claude-review)
+
+[Service]
+Type=oneshot
+# wait so a burst of edits gives one notification (the path unit does not retrigger while this runs)
+ExecStartPre=/usr/bin/sleep 30
+ExecStart=%h/.claude/review/claude-review --notify-change

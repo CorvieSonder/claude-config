@@ -12,6 +12,9 @@
 !/settings.json
 !/hooks/
 !/skills/
+# claude-review program and its records (baseline per machine, monthly reviews)
+!/review/
+!/reviews/
 # Cloud-synced and deleted skills are managed by Claude, not by this repo
 /skills/synced/
 /skills/.trash/
