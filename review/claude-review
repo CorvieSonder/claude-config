@@ -95,13 +95,8 @@ watch_list() {
   done
   # installed plugin code (if any plugin is installed from a marketplace)
   for d in "$CFG"/plugins/cache/*/*/; do d=${d%/}; [ -d "$d" ] && tree A "plugin ${d#"$CFG"/plugins/cache/}" "$d"; done
-  # marketplace catalogs: nothing in them runs until a plugin is installed (then it is in cache/ above),
-  # so only their file list with checksums is watched, as a summary
-  for d in "$CFG"/plugins/marketplaces/*/; do
-    d=${d%/}; [ -d "$d" ] || continue
-    (cd "$d" && find . -name .git -prune -o -type f -print0 | LC_ALL=C sort -z | xargs -0r sha256sum) |
-      virt C "marketplace catalog ${d##*/} (file list)" "$d#files"
-  done
+  # marketplace catalogs (plugins/marketplaces/) are not reviewed (user, 2026-12-21): nothing in them runs
+  # until a plugin is installed, and then its code is in cache/ above
   tree A "claude-review itself" "$CFG/review"
   hp=$(git -C "$CFG" config core.hooksPath 2>/dev/null)
   case "$hp" in review/*) : ;; "") tree A "claude-config git hooks" "$CFG/.git/hooks" -o -name '*.sample' ;;

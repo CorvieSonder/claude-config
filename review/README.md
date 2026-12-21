@@ -43,7 +43,7 @@ Notifications (after `systemctl --user enable --now claude-review-due.timer clau
 |---|---|---|
 | **A: always by hand** | settings, hooks, global `CLAUDE.md`, rules, `.mcp.json` and `~/.claude.json` MCP/trust settings, own, synced and plugin skills, project `.claude/` folders, git hooks, fish config, systemd user units, crontab, this tool itself; also any change **not committed** in claude-config and any **outside instruction file** in the guard log | Read the whole diff. Approve only what you understand and expected |
 | **B: rule lines only** | project `CLAUDE.md`, `CLAUDE.local.md`, `.claude/CLAUDE.md`, `.claude/rules/`, global `CLAUDE.md` drafts | Only the changed lines are shown; check each rule |
-| **C: summary only** | auto-memory, guard logs, Claude Code version, marketplace catalog file lists, projects not checked | One combined page; Approve acknowledges all of them |
+| **C: summary only** | auto-memory, guard logs, Claude Code version, projects not checked | One combined page; Approve acknowledges all of them |
 
 Rules:
 - **Never bulk-approve.** A and B are decided one unit at a time; there is no "approve all".
