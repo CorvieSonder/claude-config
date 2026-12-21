@@ -1,0 +1,518 @@
+#!/usr/bin/python3 -I
+"""review-window: shows one claude-review item and asks for the decision (PyQt6).
+
+Called by claude-review; not meant to be started by hand:
+  review-window --title T --in ITEM.txt --out RESULT.tsv --marks MARKS.json [--info TEXT]
+
+ITEM.txt is what make_diff in claude-review writes: a top section, then "=== kind: path" and a unified
+diff per file. RESULT.tsv gets "decision<TAB>later|approve|notok|stop", "note<TAB>..." and one
+"mark<TAB>path:line, note" per marked line. Closing the window means stop.
+Text is always inserted as plain text, never as HTML, so a reviewed file cannot format the window.
+"""
+import argparse
+import difflib
+import hashlib
+import json
+import os
+import re
+import sys
+
+from PyQt6.QtCore import QPoint, QRect, QSize, Qt
+from PyQt6.QtGui import (QBrush, QColor, QFont, QFontDatabase, QKeySequence, QPainter, QShortcut,
+                         QTextBlockFormat, QTextCharFormat, QTextCursor)
+from PyQt6.QtWidgets import (QApplication, QButtonGroup, QHBoxLayout, QInputDialog, QLabel,
+                             QPlainTextEdit, QPushButton, QSplitter, QVBoxLayout, QWidget)
+
+FONT_PLUS = 2       # points added to the system font sizes
+SIMILAR = 0.5       # how alike an old and a new line must be to count as one changed line
+HUNK = re.compile(r'^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@')
+FILE = re.compile(r'^=== (added|modified|deleted): (.*)$')
+WORD = re.compile(r'\w+|\s+|[^\w\s]')
+FILTERS = (('all', 'All'), ('add', '+ Additions'), ('del', '\u2212 Removals'), ('chg', '~ Changes'))
+
+
+# ---- Read the item file -------------------------------------------------------------------------
+class Line:
+    """kind: unit, meta, head, file, hunk, ctx, add, del, info. changed: half of an edited line."""
+    __slots__ = ('kind', 'text', 'path', 'no', 'changed', 'spans')
+
+    def __init__(self, kind, text, path='', no=0):
+        self.kind, self.text, self.path, self.no = kind, text, path, no
+        self.changed, self.spans = False, ()
+
+    def key(self):
+        digest = hashlib.sha256(self.text.encode('utf-8', 'replace')).hexdigest()[:16]
+        return f'{self.path}\t{self.kind}\t{self.no}\t{digest}'
+
+
+def pair_lines(old, new):
+    """Match edited lines in one block of removals and additions; mark the parts that differ."""
+    start = 0
+    for a in old:
+        best, where = SIMILAR, None
+        for j in range(start, min(start + 12, len(new))):
+            m = difflib.SequenceMatcher(None, a.text, new[j].text, autojunk=False)
+            if m.real_quick_ratio() >= best and m.quick_ratio() >= best and m.ratio() >= best:
+                best, where = m.ratio(), j
+        if where is None:
+            continue
+        b, start = new[where], where + 1
+        a.changed = b.changed = True
+        ta, tb = WORD.findall(a.text), WORD.findall(b.text)
+        sa, sb = [], []
+        pa, pb = offsets(ta), offsets(tb)
+        for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, ta, tb, autojunk=False).get_opcodes():
+            if op != 'equal':
+                if i2 > i1:
+                    sa.append((pa[i1], pa[i2]))
+                if j2 > j1:
+                    sb.append((pb[j1], pb[j2]))
+        a.spans, b.spans = sa, sb
+
+
+def offsets(tokens):
+    out, n = [0], 0
+    for t in tokens:
+        n += len(t)
+        out.append(n)
+    return out
+
+
+def parse(text):
+    """Returns the lines of the item. Diff bodies are read by the counts in their @@ line, so text
+    inside a reviewed file can never look like a new section."""
+    src = text.split('\n')
+    out, i, path = [], 0, ''
+    while i < len(src):
+        s = src[i]
+        i += 1
+        m = FILE.match(s)
+        if m:
+            path = m.group(2)
+            out.append(Line('file', f'{m.group(1)}: {path}', path))
+            continue
+        m = HUNK.match(s)
+        if m and path:
+            o, n = int(m.group(1)), int(m.group(3))
+            left_o = 1 if m.group(2) is None else int(m.group(2))
+            left_n = 1 if m.group(4) is None else int(m.group(4))
+            out.append(Line('hunk', s, path))
+            dels, adds = [], []
+            while i < len(src) and (left_o > 0 or left_n > 0 or src[i].startswith('\\ ')):
+                s = src[i]
+                i += 1
+                c, body = s[:1], s[1:]
+                if c == '\\':
+                    out.append(Line('info', s, path))
+                    continue
+                if c == '-':
+                    if adds:
+                        pair_lines(dels, adds)
+                        dels, adds = [], []
+                    ln = Line('del', body, path, o)
+                    dels.append(ln)
+                    o, left_o = o + 1, left_o - 1
+                elif c == '+':
+                    ln = Line('add', body, path, n)
+                    adds.append(ln)
+                    n, left_n = n + 1, left_n - 1
+                else:
+                    pair_lines(dels, adds)
+                    dels, adds = [], []
+                    ln = Line('ctx', body, path, n)
+                    o, n, left_o, left_n = o + 1, n + 1, left_o - 1, left_n - 1
+                out.append(ln)
+            pair_lines(dels, adds)
+            continue
+        if s.startswith('Unit:   '):
+            path = ''
+            out.append(Line('unit', s[8:]))
+        elif path:
+            if s and s not in ('--- before', '+++ now'):
+                out.append(Line('info', s, path))
+        elif s.startswith('Group:  '):
+            out.append(Line('meta', 'Group ' + s[8:]))
+        elif s and not s.startswith(' ') and s.endswith(':'):
+            out.append(Line('head', s[:-1]))
+        elif s:
+            out.append(Line('meta', s))
+    return out
+
+
+# ---- Colours ------------------------------------------------------------------------------------
+def colours(dark):
+    if dark:
+        c = dict(add='#17351f', add_hi='#2f7d46', dele='#45201f', del_hi='#a03c38', file='#2b4a6f',
+                 file_fg='#ffffff', unit='#5b3f86', unit_fg='#ffffff', mark='#6b5710', mark_dot='#ffcc33',
+                 hunk='#8a93a0', head='#7fb4f0', note='#ffb454')
+    else:
+        c = dict(add='#e2f6e6', add_hi='#96dba6', dele='#fde5e4', del_hi='#f4a7a3', file='#2f5f95',
+                 file_fg='#ffffff', unit='#6a4a9c', unit_fg='#ffffff', mark='#fff0a8', mark_dot='#c98a00',
+                 hunk='#6b7480', head='#1f5fa8', note='#a85a00')
+    return {k: QColor(v) for k, v in c.items()}
+
+
+def char_format(fg=None, bg=None, bold=False, size=None):
+    f = QTextCharFormat()
+    if fg is not None:
+        f.setForeground(QBrush(fg))
+    if bg is not None:
+        f.setBackground(QBrush(bg))
+    if bold:
+        f.setFontWeight(QFont.Weight.Bold)
+    if size:
+        f.setFontPointSize(size)
+    return f
+
+
+# ---- Text with a line-number and mark column ----------------------------------------------------
+class Gutter(QWidget):
+    def __init__(self, view):
+        super().__init__(view)
+        self.view = view
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setToolTip('Click: mark or unmark this line')
+
+    def sizeHint(self):
+        return QSize(self.view.gutter_width(), 0)
+
+    def paintEvent(self, event):
+        self.view.paint_gutter(event)
+
+    def mousePressEvent(self, event):
+        block = self.view.cursorForPosition(QPoint(2, int(event.position().y()))).block()
+        self.view.toggle_mark([block.blockNumber()])
+
+
+class DiffView(QPlainTextEdit):
+    def __init__(self, lines, col, on_marks):
+        super().__init__()
+        self.lines, self.col, self.on_marks = lines, col, on_marks
+        self.shown, self.marks = [], {}      # marks: line key -> note
+        self.setReadOnly(True)
+        self.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse
+                                     | Qt.TextInteractionFlag.TextSelectableByKeyboard)
+        self.setUndoRedoEnabled(False)
+        self.gutter = Gutter(self)
+        self.updateRequest.connect(self.scroll_gutter)
+
+    def gutter_width(self):
+        digits = len(str(max((ln.no for ln in self.lines), default=1)))
+        return self.fontMetrics().horizontalAdvance('9') * (digits + 4) + 8
+
+    def scroll_gutter(self, rect, dy):
+        if dy:
+            self.gutter.scroll(0, dy)
+        else:
+            self.gutter.update(0, rect.y(), self.gutter.width(), rect.height())
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.place_gutter()
+
+    def place_gutter(self):
+        w = self.gutter_width()
+        self.setViewportMargins(w, 0, 0, 0)
+        r = self.contentsRect()
+        self.gutter.setGeometry(QRect(r.left(), r.top(), w, r.height()))
+
+    def paint_gutter(self, event):
+        p = QPainter(self.gutter)
+        p.fillRect(event.rect(), self.palette().alternateBase())
+        p.setFont(self.font())
+        block = self.firstVisibleBlock()
+        h, w = self.fontMetrics().height(), self.gutter.width()
+        ch = self.fontMetrics().horizontalAdvance('9')
+        top = self.blockBoundingGeometry(block).translated(self.contentOffset()).top()
+        while block.isValid() and top <= event.rect().bottom():
+            n = block.blockNumber()
+            if n < len(self.shown):
+                ln = self.shown[n]
+                y = int(top)
+                if ln.key() in self.marks:
+                    p.setPen(self.col['mark_dot'])
+                    p.drawText(2, y, ch * 2, h, Qt.AlignmentFlag.AlignLeft, '\u25cf')
+                if ln.no:
+                    p.setPen(self.col['hunk'])
+                    p.drawText(0, y, w - 2 * ch - 4, h, Qt.AlignmentFlag.AlignRight, str(ln.no))
+                    sign = {'add': '+', 'del': '\u2212'}.get(ln.kind, '')
+                    if ln.changed:
+                        sign += '~'
+                    p.setPen(self.palette().text().color())
+                    p.drawText(w - 2 * ch - 2, y, 2 * ch, h, Qt.AlignmentFlag.AlignLeft, sign)
+            top += self.blockBoundingRect(block).height()
+            block = block.next()
+
+    # -- content
+    def wanted(self, mode):
+        if mode == 'all':
+            return self.lines
+        test = {'add': lambda x: x.kind == 'add' and not x.changed,
+                'del': lambda x: x.kind == 'del' and not x.changed,
+                'chg': lambda x: x.changed}[mode]
+        out, title, unit = [], None, None
+        for ln in self.lines:
+            if ln.kind == 'unit':
+                unit = ln
+            elif ln.kind == 'file':
+                title = ln
+            elif test(ln):
+                for t in (unit, title):
+                    if t is not None:
+                        out.append(t)
+                unit = title = None
+                out.append(ln)
+        return out or [Line('info', 'Nothing of this kind in this item.')]
+
+    def fill(self, mode):
+        self.shown = self.wanted(mode)
+        self.setUpdatesEnabled(False)
+        self.clear()
+        cur = QTextCursor(self.document())
+        cur.beginEditBlock()
+        for n, ln in enumerate(self.shown):
+            if n:
+                cur.insertBlock(self.block_format(ln))
+            else:
+                cur.setBlockFormat(self.block_format(ln))
+            self.insert_line(cur, ln)
+        cur.endEditBlock()
+        self.moveCursor(QTextCursor.MoveOperation.Start)
+        self.setUpdatesEnabled(True)
+        self.place_gutter()
+        self.gutter.update()
+
+    def block_format(self, ln):
+        f, c = QTextBlockFormat(), self.col
+        bg = {'add': c['add'], 'del': c['dele'], 'file': c['file'], 'unit': c['unit']}.get(ln.kind)
+        if ln.kind in ('add', 'del', 'ctx', 'info', 'meta') and ln.key() in self.marks:
+            bg = c['mark']
+        if bg is not None:
+            f.setBackground(QBrush(bg))
+        return f
+
+    def insert_line(self, cur, ln):
+        c, size = self.col, self.font().pointSizeF()
+        if ln.kind == 'unit':
+            cur.insertText('  ' + ln.text, char_format(c['unit_fg'], bold=True, size=size + 4))
+        elif ln.kind == 'file':
+            cur.insertText(' ' + ln.text, char_format(c['file_fg'], bold=True, size=size + 1))
+        elif ln.kind == 'head':
+            cur.insertText(ln.text, char_format(c['head'], bold=True))
+        elif ln.kind == 'meta' and ln.text.startswith('NOTE:'):
+            cur.insertText(ln.text, char_format(c['note'], bold=True))
+        elif ln.kind in ('hunk', 'info', 'meta'):
+            cur.insertText(ln.text, char_format(c['hunk']))
+        else:
+            hi = char_format(bg=c['add_hi'] if ln.kind == 'add' else c['del_hi'], bold=True)
+            plain, at = QTextCharFormat(), 0
+            for a, b in ln.spans:
+                cur.insertText(ln.text[at:a], plain)
+                cur.insertText(ln.text[a:b], hi)
+                at = b
+            cur.insertText(ln.text[at:], plain)
+
+    # -- marks
+    def selected_blocks(self):
+        cur = self.textCursor()
+        doc = self.document()
+        a = doc.findBlock(cur.selectionStart()).blockNumber()
+        last = doc.findBlock(cur.selectionEnd())
+        b = last.blockNumber()
+        if b > a and cur.selectionEnd() == last.position():
+            b -= 1      # selection ends at the very start of the next line
+        return list(range(a, b + 1))
+
+    def markable(self, numbers):
+        return [n for n in numbers if n < len(self.shown)
+                and self.shown[n].kind in ('add', 'del', 'ctx') and self.shown[n].no]
+
+    def toggle_mark(self, numbers):
+        numbers = self.markable(numbers)
+        remove = bool(numbers) and all(self.shown[n].key() in self.marks for n in numbers)
+        for n in numbers:
+            if remove:
+                self.marks.pop(self.shown[n].key(), None)
+            else:
+                self.marks.setdefault(self.shown[n].key(), '')
+        self.repaint_marks(numbers)
+
+    def note_mark(self):
+        numbers = self.markable(self.selected_blocks())
+        if not numbers:
+            return
+        old = self.marks.get(self.shown[numbers[0]].key(), '')
+        text, ok = QInputDialog.getText(self, 'Note', 'Note for the marked line(s):', text=old)
+        if ok:
+            for n in numbers:
+                self.marks[self.shown[n].key()] = text.strip()
+            self.repaint_marks(numbers)
+
+    def repaint_marks(self, numbers):
+        for n in numbers:
+            cur = QTextCursor(self.document().findBlockByNumber(n))
+            cur.setBlockFormat(self.block_format(self.shown[n]))
+        self.gutter.update()
+        self.on_marks()
+
+    def jump_mark(self):
+        here = self.textCursor().blockNumber()
+        hits = [n for n, ln in enumerate(self.shown) if ln.no and ln.key() in self.marks]
+        if hits:
+            n = next((x for x in hits if x > here), hits[0])
+            self.setTextCursor(QTextCursor(self.document().findBlockByNumber(n)))
+            self.centerCursor()
+
+
+# ---- Window -------------------------------------------------------------------------------------
+class Window(QWidget):
+    def __init__(self, args):
+        super().__init__()
+        self.args, self.decision, self.note = args, 'stop', ''
+        self.setWindowTitle(args.title)
+        self.resize(1300, 900)
+        with open(args.item, encoding='utf-8', errors='replace', newline='') as f:
+            lines = parse(f.read())
+        col = colours(self.palette().base().color().lightness() < 128)
+        units = [ln for ln in lines if ln.kind == 'unit']
+        single = len(units) == 1
+
+        # top section: one item shows its own details; the summary page lists its units
+        if single:
+            split = next((i for i, ln in enumerate(lines) if ln.kind == 'file'), len(lines))
+            top_lines, body = lines[:split], lines[split:]
+        else:
+            top_lines = [Line('unit', args.title), Line('head', f'{len(units)} units on this page')]
+            top_lines += [Line('meta', '  ' + u.text) for u in units]
+            body = lines
+        fixed = QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont)
+        fixed.setPointSizeF(fixed.pointSizeF() + FONT_PLUS)
+        self.top = DiffView(top_lines, col, lambda: None)
+        self.top.gutter.hide()
+        self.top.place_gutter = lambda: None
+        self.view = DiffView(body, col, self.update_marks)
+        self.view.marks = self.load_marks()
+        for v in (self.top, self.view):
+            v.setFont(fixed)
+        self.top.fill('all')
+
+        bar = QHBoxLayout()
+        bar.addWidget(QLabel('Show:'))
+        group = QButtonGroup(self)
+        self.filters = {}
+        count = {'all': None,
+                 'add': sum(x.kind == 'add' and not x.changed for x in body),
+                 'del': sum(x.kind == 'del' and not x.changed for x in body),
+                 'chg': sum(x.kind == 'add' and x.changed for x in body)}
+        for n, (mode, label) in enumerate(FILTERS, 1):
+            b = QPushButton(label if count[mode] is None else f'{label} ({count[mode]})')
+            b.setCheckable(True)
+            b.setShortcut(QKeySequence(f'Ctrl+{n}'))
+            b.setToolTip(f'Ctrl+{n}')
+            b.clicked.connect(lambda _=False, m=mode: self.view.fill(m))
+            group.addButton(b)
+            bar.addWidget(b)
+            self.filters[mode] = b
+        self.filters['all'].setChecked(True)
+        bar.addStretch()
+        self.mark_label = QLabel()
+        bar.addWidget(self.mark_label)
+        for text, key, slot in (('Mark line', 'M', lambda: self.view.toggle_mark(self.view.selected_blocks())),
+                                ('Mark with note\u2026', 'N', self.view.note_mark),
+                                ('Next mark', 'J', self.view.jump_mark)):
+            b = QPushButton(f'{text} ({key})')
+            b.clicked.connect(slot)
+            QShortcut(QKeySequence(key), self, slot)
+            bar.addWidget(b)
+
+        low = QWidget()
+        lay = QVBoxLayout(low)
+        lay.setContentsMargins(0, 6, 0, 0)
+        lay.addLayout(bar)
+        lay.addWidget(self.view)
+        split = QSplitter(Qt.Orientation.Vertical)
+        split.setHandleWidth(10)
+        split.setChildrenCollapsible(False)
+        split.addWidget(self.top)
+        split.addWidget(low)
+        split.setStretchFactor(1, 1)
+        need = (len(top_lines) + 2) * self.top.fontMetrics().lineSpacing() + 20
+        split.setSizes([min(need, 260), 640])
+
+        buttons = QHBoxLayout()
+        stop = QPushButton('Stop here, keep the rest for later')
+        stop.setToolTip('Ends the review now. Everything decided so far is saved; this item and the ones after it come back next time, with your marks.')
+        stop.clicked.connect(lambda: self.finish('stop'))
+        buttons.addWidget(stop)
+        buttons.addWidget(QLabel(args.info))
+        buttons.addStretch()
+        for text, d in (('Not OK\u2026', 'notok'), ('Approve', 'approve'), ('Later (next item)', 'later')):
+            b = QPushButton(text)
+            b.clicked.connect(lambda _=False, x=d: self.finish(x))
+            buttons.addWidget(b)
+        main = QVBoxLayout(self)
+        main.addWidget(split)
+        main.addLayout(buttons)
+        self.view.fill('all')
+        self.view.setFocus()
+        self.update_marks()
+
+    def load_marks(self):
+        try:
+            with open(self.args.marks, encoding='utf-8') as f:
+                saved = json.load(f)
+            return {str(k): str(v) for k, v in saved.items()}
+        except (OSError, ValueError, AttributeError):
+            return {}
+
+    def valid_marks(self):
+        """Marked lines that exist in this item; marks on lines that changed since are dropped."""
+        return [(ln, self.view.marks[ln.key()]) for ln in self.view.lines
+                if ln.no and self.view.marks and ln.key() in self.view.marks]
+
+    def update_marks(self):
+        self.mark_label.setText(f'Marked: {len(self.valid_marks())}')
+
+    def finish(self, decision):
+        if decision == 'notok':
+            text, ok = QInputDialog.getText(self, 'Not OK', 'What is wrong, and what will you do? (optional)')
+            if not ok:
+                return
+            self.note = text
+        self.decision = decision
+        self.close()
+
+    def closeEvent(self, event):
+        marks = self.valid_marks()
+        fd = os.open(self.args.marks, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, 'w', encoding='utf-8') as f:
+            json.dump({ln.key(): note for ln, note in marks}, f)
+        clean = lambda s: re.sub(r'[\t\r\n]+', ' ', s)
+        with open(self.args.out, 'w', encoding='utf-8') as f:
+            f.write(f'decision\t{self.decision}\nnote\t{clean(self.note)}\n')
+            for ln, note in marks:      # place and note only: the text itself may hold a secret
+                where = f'{ln.path}:{ln.no}' + (' (removed line)' if ln.kind == 'del' else '')
+                f.write('mark\t' + clean(where + (f', {note}' if note else '')) + '\n')
+        event.accept()
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--title', default='claude-review')
+    ap.add_argument('--info', default='')
+    ap.add_argument('--in', dest='item', required=True)
+    ap.add_argument('--out', required=True)
+    ap.add_argument('--marks', required=True)
+    args = ap.parse_args()
+    app = QApplication(sys.argv[:1])
+    app.setApplicationName('claude-review')
+    font = app.font()
+    font.setPointSizeF(font.pointSizeF() + FONT_PLUS)
+    app.setFont(font)
+    w = Window(args)
+    w.show()
+    app.exec()
+
+
+if __name__ == '__main__':
+    main()

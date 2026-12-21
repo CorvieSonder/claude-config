@@ -1,18 +1,19 @@
 # claude-review
 
 Monthly review of everything that steers Claude Code on this machine. Written 2026-12-20; runs without
-Claude. Everything happens in KDE dialogs (kdialog); the terminal only shows errors.
+Claude. Items open in a Qt window (`review-window`, needs the pacman package `python-pyqt6`; without it the
+plain kdialog view is used), questions in kdialog; the terminal only shows errors.
 
 ## What it does
 
 1. Collects every watched file (list below) and compares it with the baseline of the last review
    (`~/.claude/reviews/baseline-<host>.tsv`, one SHA-256 per file).
-2. Shows each changed unit (a file, or a folder such as one skill) as a diff, then asks:
-   **Later** (preselected), **Approve** or **Not OK** (with a note).
+2. Shows each changed unit (a file, or a folder such as one skill) as a diff in one window with the
+   buttons **Later**, **Approve** and **Not OK** (with a note). See "The review window".
 3. Only **Approve** moves the baseline. Anything else shows up again at the next review, so nothing
    is lost and nothing is approved by accident.
-4. Writes every decision straight away to `~/.claude/reviews/YYYY-MM-<host>.md`. **Cancel** stops the
-   review and keeps the rest for later.
+4. Writes every decision straight away to `~/.claude/reviews/YYYY-MM-<host>.md`. **Stop here**
+   (or closing the window) ends the review and keeps this item and the rest for later.
 5. At the end it offers to commit `reviews/` to claude-config. If nothing is open, nothing was Not OK
    and claude-config has no uncommitted changes, it also sets the tag `reviewed-YYYY-MM-<host>`: a
    known-good restore point. Then it offers to push to `origin` (only while the GitHub repo is private)
@@ -29,7 +30,18 @@ as `<U+XXXX>` and listed at the top of each unit, so a dialog cannot hide them.
 | `claude-review --status` | List unreviewed changes, no dialogs |
 | `claude-review --baseline-only` | Take the current state as the baseline **without** review (asks first; recorded as NOT reviewed). Only to start or after a reinstall |
 | `claude-review --install` | Link into `~/.local/bin`, write the systemd user units, set the claude-config hook path |
-| `CLAUDE_REVIEW_VIEWER=kate claude-review` | Show diffs in Kate (coloured); close Kate to go on |
+| `claude-review --kate` | Show diffs in Kate (coloured); close Kate to go on, then a dialog asks |
+| `claude-review --textbox` | Plain kdialog view |
+
+## The review window
+
+- Top: details of the item (files, commits, hidden characters). Below: the files, each with a title bar.
+- Green = added, red = removed; on an edited line the changed words are darker. The left column shows the
+  line number and `+`, `-` or `~` (one half of an edited line).
+- **Show** (Ctrl+1 to Ctrl+4): all, only additions, only removals, only changes (edited lines, old and new).
+- **Marks:** click the left column, or press M (selected lines), N (with a note), J (next mark). Marks are
+  kept until the item is approved. Approve and Not OK write the place and note of each mark to the monthly
+  record, never the text of the line (it could be a secret).
 
 Notifications (after `systemctl --user enable --now claude-review-due.timer claude-review-watch.path`):
 - **Review due:** on the 1st of each month and every Monday after that, until this month's tag exists.
@@ -70,11 +82,13 @@ ones are the synced skills and plugins). Two ways:
 | Path | What |
 |---|---|
 | `~/.claude/review/claude-review` | The program; the watch list is the function `watch_list` near the top |
+| `~/.claude/review/review-window` | The window that shows one item (PyQt6) |
 | `~/.claude/review/hidden-chars` | Finds or reveals hidden characters (also used by the pre-commit hook) |
 | `~/.claude/review/githooks/pre-commit` | Refuses claude-config commits whose files or names contain hidden characters |
 | `~/.claude/review/systemd/` | Timer and service sources; `--install` copies them and writes the path unit |
 | `~/.claude/reviews/` | Baseline per machine and the monthly records (committed) |
 | `~/.local/state/claude-review/snapshots/` | Copies of the reviewed file versions (for diffs; not committed, may hold secrets) |
+| `~/.local/state/claude-review/marks/` | Marked lines of items not approved yet (checksums and notes, no text) |
 | `~/.local/state/claude-review/runs/<time>/` | Diffs of each run (`items/`), kept 60 days |
 
 ## Limits

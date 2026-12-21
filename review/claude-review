@@ -3,6 +3,7 @@
 # since the last review, approve or reject each change in KDE dialogs, and keep a record in claude-config.
 #
 #   claude-review                  review now (dialogs); decisions are saved after every item
+#   claude-review --kate           same, but show each diff in Kate (--textbox: plain kdialog view)
 #   claude-review --status         print the unreviewed changes per group, no dialogs
 #   claude-review --notify-due     (timer) notification if this month's review is not finished
 #   claude-review --notify-change  (path unit) notification with the number of unreviewed changes
@@ -26,8 +27,9 @@ RECORD="$REVIEWS/$MONTH-$HOST.md"
 TAG_PREFIX="reviewed-$MONTH-$HOST"
 TOOL_DIR=$(dirname "$(readlink -f "$0")")
 HIDDEN="$TOOL_DIR/hidden-chars"
-MAXLINES=4000          # longer diffs are cut in the dialog; the full diff stays in the run folder
-VIEWER="${CLAUDE_REVIEW_VIEWER:-textbox}"   # textbox (kdialog) or kate (coloured diff; close Kate to go on)
+WINDOW="$TOOL_DIR/review-window"
+MAXLINES=4000          # textbox only: longer diffs are cut; the full diff stays in the run folder
+VIEWER="${CLAUDE_REVIEW_VIEWER:-window}"   # window (PyQt6: colours, filters, marks), textbox (kdialog) or kate
 
 nl() { printf '%b' "$1"; }   # dialog text: turn \\n into real line breaks
 die() { printf 'claude-review: %s\n' "$*" >&2; exit 1; }
@@ -153,12 +155,13 @@ load_baseline() {
 
 write_baseline() {
   local k tmp="$BASE.tmp"
+  mkdir -p "$REVIEWS"
   {
     printf '# claude-review baseline for %s: key, sha256, group, unit (tab-separated). Written by claude-review.\n' "$HOST"
     printf '%s\n' "${!OLD_SHA[@]}" | LC_ALL=C sort | while IFS= read -r k; do
       [ -n "$k" ] && printf '%s\t%s\t%s\t%s\n' "$k" "${OLD_SHA[$k]}" "${OLD_GRP[$k]}" "${OLD_UNIT[$k]}"
     done
-  } > "$tmp" && mv -f -- "$tmp" "$BASE"
+  } > "$tmp" && mv -f -- "$tmp" "$BASE" || die "could not save the baseline ($BASE); decision not saved"
 }
 
 collect() {
@@ -292,7 +295,7 @@ show() {   # TITLE FILE
   lines=$(wc -l < "$2")
   if [ "$lines" -gt "$MAXLINES" ]; then
     { head -n "$MAXLINES" "$2"
-      printf '\n... %d more lines not shown. Full text: %s\n(or run with CLAUDE_REVIEW_VIEWER=kate)\n' \
+      printf '\n... %d more lines not shown. Full text: %s\n(or run claude-review --kate)\n' \
         $((lines - MAXLINES)) "$2"; } > "$shown"
   else cp -- "$2" "$shown"; fi
   kdialog --title "$1" --textbox "$shown" 1200 800 >/dev/null 2>&1
@@ -307,8 +310,34 @@ ask() {   # TITLE QUESTION -> approve | notok | later | stop ; "Later" is presel
   echo "${c:-later}"
 }
 
+# decide UNIT TITLE QUESTION FILE: show one item and ask. Sets D (approve|notok|later|stop), NOTE and
+# MARKS (places of marked lines). Marks are kept per unit until it is approved.
+decide() {
+  local k v out="$4.result" mf
+  D=stop; NOTE=""; MARKS=()
+  if [ "$VIEWER" != window ]; then
+    show "$2: $1" "$4"
+    D=$(ask "$2" "$3")
+    [ "$D" = notok ] && NOTE=$(kdialog --title "claude-review" --inputbox "What is wrong, and what will you do? (optional)" 2>/dev/null)
+    return 0
+  fi
+  mkdir -p "$STATE/marks"
+  mf="$STATE/marks/$(printf '%s' "$1" | sha256sum | cut -c1-32).json"
+  rm -f -- "$out"
+  "$WINDOW" --title "$2: $1" --info "$([ -n "${U_KEYS[$1]:-}" ] && summary_line "$1")" --in "$4" --out "$out" --marks "$mf" ||
+    say "review-window failed; stopping here, the rest is kept for later"
+  [ -f "$out" ] || return 0
+  while IFS=$'\t' read -r k v; do
+    case $k in decision) D=$v ;; note) NOTE=$v ;; mark) MARKS+=("$v") ;; esac
+  done < "$out"
+  [ "$D" = approve ] && rm -f -- "$mf"
+  return 0
+}
+rec_marks() { local m; for m in "${MARKS[@]}"; do rec "  - marked: $m"; done; }
+kept_marks() { [ ${#MARKS[@]} -gt 0 ] && printf ' (marked lines kept: %d)' "${#MARKS[@]}"; }
+
 # ---- Record and baseline ------------------------------------------------------------------------
-rec() { printf '%s\n' "$*" | "$HIDDEN" --reveal >> "$RECORD"; }
+rec() { printf '%s\n' "$*" | "$HIDDEN" --reveal >> "$RECORD" || die "could not write the record ($RECORD)"; }
 
 summary_line() {   # UNIT -> "n files: added x, modified y, deleted z"
   local k a=0 m=0 d=0 n=0
@@ -337,6 +366,7 @@ prune_snapshots() {   # keep snapshots of the baseline and of the current state 
 }
 
 record_header() {
+  mkdir -p "$REVIEWS" || die "could not create $REVIEWS"
   [ -f "$RECORD" ] || printf '# Claude config review %s (%s)\n' "$MONTH" "$HOST" > "$RECORD"
   rec ""
   rec "## Run $(date '+%Y-%m-%d %H:%M') ($1)"
@@ -391,39 +421,40 @@ do_review() {
   command -v kdialog >/dev/null 2>&1 || die "kdialog not found"
   LAST_TAG=$(last_tag)
   collect
-  local total=${#UNITS[@]} i=0 u d note ok=0 bad=0 later=0 stopped=0
+  if [ "$VIEWER" = window ] && ! /usr/bin/python3 -I -c 'import PyQt6.QtWidgets' 2>/dev/null; then
+    say "PyQt6 is missing (pacman package python-pyqt6): using the plain kdialog view"; VIEWER=textbox
+  fi
+  local total=${#UNITS[@]} i=0 u ok=0 bad=0 later=0 stopped=0
   local -a cunits=()
   if [ "$total" -eq 0 ]; then
     record_header "nothing changed"
   else
-    kdialog --title "claude-review" --yesno "$(nl "Changed since the last review on $HOST:\n\n$(count)\n\nA = by hand, full diff\nB = instruction files, changed lines only\nC = summary only (memory, logs, version)\n\nDecisions are saved after each item; Cancel stops and keeps the rest for later.\n\nStart?")" >/dev/null 2>&1 || exit 0
+    kdialog --title "claude-review" --yesno "$(nl "Changed since the last review on $HOST:\n\n$(count)\n\nA = by hand, full diff\nB = instruction files, changed lines only\nC = summary only (memory, logs, version)\n\nDecisions are saved after each item. You can stop at any item; the rest is kept for later.\n\nStart?")" >/dev/null 2>&1 || exit 0
     record_header review
     for u in "${UNITS[@]}"; do
       if [ "${U_GRP[$u]}" = C ]; then cunits+=("$u"); continue; fi
       i=$((i + 1))
       make_diff "$u" "$RUN/items/$i.txt"
-      show "claude-review ${U_GRP[$u]} $i/$total: $u" "$RUN/items/$i.txt"
-      d=$(ask "claude-review ${U_GRP[$u]} $i/$total" "$u\n$(summary_line "$u")${U_FLAGS[$u]:+\nNOTE: ${U_FLAGS[$u]}}")
-      case $d in
-        approve) accept_unit "$u"; ok=$((ok + 1)); rec "- ${U_GRP[$u]} approved: $u ($(summary_line "$u"))${U_FLAGS[$u]:+; ${U_FLAGS[$u]}}" ;;
-        notok)   note=$(kdialog --title "claude-review" --inputbox "What is wrong, and what will you do? (optional)" 2>/dev/null)
-                 bad=$((bad + 1)); rec "- ${U_GRP[$u]} NOT OK: $u ($(summary_line "$u"))${U_FLAGS[$u]:+; ${U_FLAGS[$u]}}${note:+; note: $note}" ;;
-        later)   later=$((later + 1)); rec "- ${U_GRP[$u]} later: $u" ;;
-        stop)    stopped=1; break ;;
+      decide "$u" "claude-review ${U_GRP[$u]} $i/$total" "$u\n$(summary_line "$u")${U_FLAGS[$u]:+\nNOTE: ${U_FLAGS[$u]}}" "$RUN/items/$i.txt"
+      case $D in
+        approve) accept_unit "$u"; ok=$((ok + 1)); rec "- ${U_GRP[$u]} approved: $u ($(summary_line "$u"))${U_FLAGS[$u]:+; ${U_FLAGS[$u]}}"; rec_marks ;;
+        notok)
+                 bad=$((bad + 1)); rec "- ${U_GRP[$u]} NOT OK: $u ($(summary_line "$u"))${U_FLAGS[$u]:+; ${U_FLAGS[$u]}}${NOTE:+; note: $NOTE}"; rec_marks ;;
+        later)   later=$((later + 1)); rec "- ${U_GRP[$u]} later: $u$(kept_marks)" ;;
+        *)       stopped=1; rec "- stopped at: $u$(kept_marks)"; break ;;
       esac
     done
     if [ $stopped = 0 ] && [ ${#cunits[@]} -gt 0 ]; then
       i=$((i + 1))
       : > "$RUN/items/C.txt"
       for u in "${cunits[@]}"; do make_diff "$u" "$RUN/items/C-part.txt"; cat "$RUN/items/C-part.txt" >> "$RUN/items/C.txt"; printf '\n\n' >> "$RUN/items/C.txt"; done
-      show "claude-review C: summary (${#cunits[@]} units)" "$RUN/items/C.txt"
-      d=$(ask "claude-review C: summary" "${#cunits[@]} summary-only units (memory, logs, version):\n$(printf '%s\n' "${cunits[@]}")\n\nApprove = acknowledge all of them.")
-      case $d in
-        approve) for u in "${cunits[@]}"; do accept_unit "$u"; rec "- C acknowledged: $u ($(summary_line "$u"))"; done; ok=$((ok + ${#cunits[@]})) ;;
-        notok)   note=$(kdialog --title "claude-review" --inputbox "What is wrong, and what will you do? (optional)" 2>/dev/null)
-                 bad=$((bad + ${#cunits[@]})); rec "- C NOT OK (summary): ${cunits[*]}${note:+; note: $note}" ;;
+      decide "summary" "claude-review C $i" "${#cunits[@]} summary-only units (memory, logs, version):\n$(printf '%s\n' "${cunits[@]}")\n\nApprove = acknowledge all of them." "$RUN/items/C.txt"
+      case $D in
+        approve) for u in "${cunits[@]}"; do accept_unit "$u"; rec "- C acknowledged: $u ($(summary_line "$u"))"; done; rec_marks; ok=$((ok + ${#cunits[@]})) ;;
+        notok)
+                 bad=$((bad + ${#cunits[@]})); rec "- C NOT OK (summary): ${cunits[*]}${NOTE:+; note: $NOTE}"; rec_marks ;;
         later)   later=$((later + ${#cunits[@]})); rec "- C later: ${#cunits[@]} units" ;;
-        stop)    stopped=1 ;;
+        *)       stopped=1 ;;
       esac
     fi
     prune_snapshots
@@ -495,6 +526,8 @@ exec 9>"$STATE/lock"
 flock -n 9 || die "another claude-review is running"
 case "${1:-}" in
   "")               do_review ;;
+  --kate)           VIEWER=kate; do_review ;;
+  --textbox)        VIEWER=textbox; do_review ;;
   --status)         do_status ;;
   --notify-due)     do_notify_due ;;
   --notify-change)  do_notify_change ;;
