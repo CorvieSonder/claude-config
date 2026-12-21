@@ -21,7 +21,7 @@ Ask these in plain text in one message (open answers, not multiple choice); the 
 5. What is already decided, and what have you ruled out (and why)?
 6. What do you want to learn or do yourself, versus have Claude do?
 7. Related projects, notes or sources Claude should read first?
-Then draft the project's `CLAUDE.md` from the answers with the `claude-md-management:claude-md-improver` skill (user-approved for this step; use its templates and quality criteria, shape in step 3): goal and done-criteria as bullets, constraints as working rules, decisions and rejected options in the table with reasons, open points as a short list. Show the draft and revise it with the user before creating anything; mark guesses as assumptions. After the first working session, offer one more claude-md-improver pass so the file reflects real commands and gotchas.
+Then draft the project's `CLAUDE.md` from the answers (shape in step 3; use the `claude-md-improver` skill only if the user requests it): goal and done-criteria as bullets, constraints as working rules, decisions and rejected options in the table with reasons, open points as a short list. Show the draft and revise it with the user before creating anything; mark guesses as assumptions. After the first working session, offer to revise the file so it reflects real commands and gotchas.
 
 ## 2. Check the target (read-only)
 - The folder must not exist yet (or be empty).
