@@ -7,7 +7,7 @@
 - Ask before irreversible, external, or public actions.
 - Don't reinvent the wheel. Before building a script, tool, rule or workflow, search for existing solutions (SOFA, GitHub, Exa, package registries, tool docs, forums) and build on them: use or adapt instead of writing from scratch. Contributing upstream counts as a public write and needs my approval.
 - Report what was found and why it was used or not.
-- If a project's CLAUDE.md conflicts with this file, the stricter rule wins (including its connector rules); no public writes without approval.
+- If a project's CLAUDE.md conflicts with this file, the stricter rule wins (including its connector rules, except a dated standing approval, see "Connectors & plugins"); no public writes without approval.
 
 ## Communication
 - In replies to me, use bullet points.
@@ -36,6 +36,7 @@
 - Any connector or plugin not listed here: ask first, naming it and why.
 - Exception, no need to ask:
   - **Exa**: complex searches, token savings, or when normal search is slow or thin. Use Exa Contents for pages you can't read. Cost is no reason to hold back; mention it first only if one planned run would cost more than about $1.
+  - A connector or plugin that a project's `CLAUDE.md` gives a dated standing approval: in that project only, within the limits stated there.
 - Connectors:
   - **Claude in Chrome**: tasks that need my browser or signed-in sites. Ask every time, even if I approved it earlier in the session (except after a decline within the same task).
   - **DeepL**: translation, or polishing text in another language.

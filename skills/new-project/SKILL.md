@@ -1,6 +1,6 @@
 ---
 name: new-project
-description: Start a new project folder following the global CLAUDE.md project rules: asks for name, purpose and location (Linux-only or both OSes on NTFS), creates the folder and a short CLAUDE.md, hands over to git-setup, and offers the session skills and a ProjectFiles folder. Use when the user says new-project, start a new project, set up a project, or create a project folder.
+description: Start a new project folder: asks for name, purpose and location (Linux-only or both OSes on NTFS), creates the folder and a short CLAUDE.md, hands over to git-setup, and offers the session skills and a ProjectFiles folder. Use when the user says new-project, start a new project, set up a project, or create a project folder.
 ---
 
 # new-project
@@ -9,7 +9,7 @@ Global skill. Ask before creating anything; nothing is created until the user ap
 
 ## 1. Collect basics (ask only for what is missing; one AskUserQuestion, up to 4 questions)
 - **Name**: no spaces (`NAME` or `name-with-dashes`).
-- **Location**: Claude projects go wherever they are needed (user, 2026-12-17); suggest the central root as default. Linux-only work: `~/Projects/<area>/<NAME>`. Used from Linux and Windows: the central NTFS projects folder named in the global CLAUDE.md (`D:\Projects\<area>\<NAME>`, on Linux `/mnt/WinDdrive/Projects/<area>/<NAME>`). If the fixed mount is not set up yet (drive only under `/run/media/...`), say so and ask before creating there.
+- **Location**: Claude projects go wherever they are needed (user, 2026-12-17); suggest the central root as default. Linux-only work: `~/Projects/<area>/<NAME>`. Used from Linux and Windows: the central NTFS projects folder (`D:\Projects\<area>\<NAME>`, on Linux `/mnt/WinDdrive/Projects/<area>/<NAME>`). If the fixed mount is not set up yet (drive only under `/run/media/...`), say so and ask before creating there.
 - **Long-running?** (several sessions: offer the session files) and **files for the tag system?** (ProjectFiles folder).
 
 ## 1b. Build the purpose with leading questions
