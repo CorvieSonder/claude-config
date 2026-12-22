@@ -13,6 +13,7 @@ if [[ -f $ext ]]; then
   v="$(sed -n 's/^note:[[:space:]]*//p' "$ext" | head -1)"; [[ -n $v ]] && note="$v"
   v="$(sed -n 's/^todo:[[:space:]]*//p' "$ext" | head -1)"; [[ -n $v ]] && todo="$v"
 fi
+note="${note//\{host\}/$(uname -n)}"
 
 echo "== Project: $root"
 [[ -f $ext ]] && echo "   extension file: $ext (read it)"

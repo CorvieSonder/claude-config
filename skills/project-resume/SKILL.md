@@ -25,6 +25,9 @@ Global skill. Reads exactly what `project-clear` writes. Works on Linux and in G
 - No project skill may be named `project-resume` or `project-clear` (a personal skill hides a project skill of the same name). A project that needs truly different behavior keeps its own skill under another name and says so in the extension file.
 
 ## Steps
+0. If the branch tracks `origin`, run `git pull --ff-only` first. Do the same whenever the user asks for a pull.
+   - It fails: change nothing, report why, continue with step 1. If the branches diverged, follow "Merge request" in `project-clear`.
+   - It changed `CLAUDE.md` or `.claude/`: say so and re-read them.
 1. From the project folder, run this and nothing else to gather state:
    `bash ~/.claude/skills/project-resume/status.sh`
    If it reports an extension file, read that file (it is short) and follow its `## Resume` section.

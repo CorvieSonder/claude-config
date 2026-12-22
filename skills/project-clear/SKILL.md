@@ -7,6 +7,7 @@ description: End-of-session wrap-up for any long-running project so /clear loses
 
 Global skill. Writes exactly what `project-resume` reads. Works on Linux and in Git Bash on Windows.
 If `.claude/project-session.md` exists, read it first: its `note:`/`todo:` paths replace the defaults (`docs/last-session.md`, `TODO.md`) and its `## Clear` section adds steps. Format: see the `project-resume` skill.
+`{host}` in the `note:` path means this machine's name (`uname -n`).
 
 ## 1. Gather state (read-only)
 - `git status --short` and `git log --oneline -10`.
@@ -39,6 +40,12 @@ Short, absolute dates (YYYY-MM-DD):
 - Message: `Session wrap-up YYYY-MM-DD`, plus the attribution line.
 - Push only if the project's `CLAUDE.md` grants a standing push approval, and only within its conditions (e.g. named remote, repo still private); otherwise **never push**.
 - Not a git repo: skip, and say so.
+
+### Merge request (push rejected, or branches diverged)
+- Never force-push, rebase or merge on your own.
+- `git fetch origin`, then dry-run: `git merge-tree --write-tree --name-only HEAD @{u}`.
+- Show the user the incoming commits, the conflicting files and a proposed resolution for each.
+- After approval: `git merge @{u}`, resolve as approved, run the project's checks, commit, then push under the project's push rules.
 
 ## 5. Report
 - Tell the user it is safe to `/clear`.
