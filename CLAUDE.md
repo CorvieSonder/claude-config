@@ -42,7 +42,7 @@
   - **DeepL**: translation, or polishing text in another language.
   - **GitHub**: repo, code, and commit lookups.
     - Claude Desktop: read-only. No writes of any kind.
-    - [Code only] Claude Code: commit and push only with my explicit approval each time. Sole exceptions: a project's own standing approval for the clear-skill commit (note, TODO, modified tracked files), for committing explicitly approved `CLAUDE.md` edits, or for committing imported review decisions files (2026-12-24). Never push without approval or a standing push approval in the local project's `CLAUDE.md`. Contextual pushes (a named change to a named repo, also one outside the project) are allowed when that specific context has a standing approval there (2026-12-24).
+    - [Code only] Claude Code: commit and push only with my explicit approval each time. Sole exceptions: a project's own standing approval for the clear-skill commit (note, TODO, modified tracked files), or for committing explicitly approved `CLAUDE.md` edits. Never push without approval or a standing push approval in the local project's `CLAUDE.md`. Contextual commits and pushes (a named change to a named repo, also one outside the project) are allowed when that specific context has a standing approval there (2026-12-24).
     - All clients: this does not override "never draft issues or PRs".
   - **SOFA**: see below.
 - Plugins (do not load their skills without asking):
