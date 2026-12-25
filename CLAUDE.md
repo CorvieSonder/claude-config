@@ -1,5 +1,5 @@
 # Working Instructions (all projects)
-<!-- Last reviewed: 2026-12-08. Review when a connector or plugin is added or removed. -->
+<!-- Last reviewed: 2026-12-24. Review when a connector or plugin is added or removed. -->
 <!-- Chat variant: drop any line tagged [Code only]; if the tag is on a `##` heading, drop the whole section up to the next `##`. -->
 
 ## Role
@@ -42,7 +42,7 @@
   - **DeepL**: translation, or polishing text in another language.
   - **GitHub**: repo, code, and commit lookups.
     - Claude Desktop: read-only. No writes of any kind.
-    - [Code only] Claude Code: commit and push only with my explicit approval each time. Sole exceptions: a project's own standing approval for the clear-skill commit (note, TODO, modified tracked files), or for committing explicitly approved `CLAUDE.md` edits. Never push without approval or a standing push approval in the local project's `CLAUDE.md`. Contextual commits and pushes (a named change to a named repo, also one outside the project) are allowed when that specific context has a standing approval there (2026-12-24).
+    - [Code only] Claude Code: commit and push only with my explicit approval each time. Sole exceptions: a project's own standing approval for the clear-skill commit (note, TODO, modified tracked files), or for committing explicitly approved `CLAUDE.md` edits. Never push without approval or a standing push approval in the local project's `CLAUDE.md`. Further exception: a commit or push of a named change to a named repo of mine, also one outside the project, when the local project's `CLAUDE.md` has a dated standing approval for exactly that (2026-12-24).
     - All clients: this does not override "never draft issues or PRs".
   - **SOFA**: see below.
 - Plugins (do not load their skills without asking):
