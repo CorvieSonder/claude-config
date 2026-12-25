@@ -89,6 +89,11 @@
       }
     ]
   },
+  "statusLine": {
+    "type": "command",
+    "command": "SHOW_WEEKLY=1 SHOW_MODEL_WEEKLY=0 SHOW_BURN_RATE=1 CREDENTIALS_FILE=/dev/null STATUSLINE_STYLE=plain bash ~/.claude/hooks/statusline.sh",
+    "refreshInterval": 60
+  },
   "enableArtifact": false,
   "enabledPlugins": {
     "achriom@synced": false,
