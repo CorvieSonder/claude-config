@@ -1,7 +1,8 @@
-<!-- DRAFT v4 for ~/.claude/CLAUDE.md (all machines), 2026-12-13, updated 2026-12-19. Review only; the live file changes with approval.
+<!-- DRAFT v5 for ~/.claude/CLAUDE.md (all machines), 2026-12-13, updated 2026-12-24. Review only; the live file changes with approval.
      Unchanged sections are the current file, lightly tightened. New: Projects and git, Git hosting, Projects on NTFS, Keeping this file in sync;
      v3 (2026-12-19): Instruction sources, Network changes, Editing CLAUDE.md files (enforced part: SECURITY-SETTINGS-DRAFT.md, sensitive tier: CLAUDE-SECURE.md, paste-in block for the live file: CLAUDE-LIVE-BLOCK.md). Master copy: ~/.claude (repo claude-config).
      v4 (2026-12-19, user): project rule files (.claude/rules/ or @import), clear-skill push under standing approval, standing approvals for Rule of Two and localhost services, LAN exposure: authentication suggested, not required.
+     v5 (2026-12-24, user): claude-config is public. Not merged yet: changes made to the live file since v4 (Exa section, GitHub exception, SOFA rules).
      Open placeholders are marked TODO(user). -->
 
 # Working Instructions (all projects)
@@ -149,7 +150,7 @@ Both OSes' git read the same `.git/config`. The `git-setup` skill checks and app
 
 ## Keeping this file in sync  <!-- NEW -->
 - Applies to this file and to `~/.claude/skills/`.
-- Now: `~/.claude` is a git repo (private GitHub `claude-config`) tracking only this file and own skills (whitelist `.gitignore`). Commit, push, and `git pull` on the other machines; each push needs approval.
+- Now: `~/.claude` is a git repo (public GitHub repo `claude-config`: no secrets or private details in it) tracking only this file and own skills (whitelist `.gitignore`). Commit, push, and `git pull` on the other machines; each push needs approval.
 - Later: chezmoi (P3) may take over. TODO(user): chezmoi source path.
 - Linux `~/.claude/CLAUDE.md`, Windows `%USERPROFILE%\.claude\CLAUDE.md`. Per-machine differences only via chezmoi templates, if ever needed.
 - Propose edits to this file as a diff; change it only with my approval.
