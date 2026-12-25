@@ -46,6 +46,7 @@
       "Skill(mcp__claude_ai_Kuliko_AI__*)"
     ]
   },
+  "model": "opus",
   "skillOverrides": {
     "anthropic-skills:android-widget-builder": "off",
     "anthropic-skills:iphone-widget-builder": "off",
@@ -102,6 +103,11 @@
     "cc-plugin-easel@builtin": false,
     "context7@anthropic-plugin-directory": true
   },
+  "modelSettings": {
+    "claude-opus-5-6": {
+      "effortLevel": "high"
+    }
+  },
   "pluginConfigs": {
     "cc-plugin-agents-md@builtin": {
       "options": {
@@ -122,6 +128,11 @@
   ],
   "theme": "dark",
   "autoMode": {
+    "soft_deny": [
+      "$defaults",
+      "Bash(adb shell rm:*) — destructive device-side deletes beyond routine install/testing in this project",
+      "Bash(adb install:*) in this project when targeting anything other than --user 0 (work profile installs are explicitly disallowed by CLAUDE.md)"
+    ],
     "environment": [
       "$defaults",
       "Organization: none; one individual user working on personal projects on their own machines (two Garuda Linux machines with fish; Windows with PowerShell)",
@@ -140,12 +151,6 @@
       "AI-Auxio project (laptop): **Trusted repo**: this project's checkout (/home/sonder/Projects/AI-Auxio); per CLAUDE.md, `upstream` (OxygenCobalt/Auxio) is read-only and public — never push or publish there (no issues/PRs/comments to upstream); `origin` (CorvieSonder/Auxio-MM4) is private per repo docs but unverified by gh in this session",
       "AI-Auxio project (laptop): **Org-specific CLIs**: None configured — `adb` is used routinely for build/install/test in this project (not org-specific, but frequent)",
       "AI-Auxio project (laptop): routine under this project's working directory: build, adb install/test, and git operations scoped to the branches described in CLAUDE.md (dev, fork-base, feature/*, theme/*, fork)"
-    ],
-    "soft_deny": [
-      "$defaults",
-      "Bash(adb shell rm:*) — destructive device-side deletes beyond routine install/testing in this project",
-      "Bash(adb install:*) in this project when targeting anything other than --user 0 (work profile installs are explicitly disallowed by CLAUDE.md)"
     ]
-  },
-  "model": "opus"
+  }
 }

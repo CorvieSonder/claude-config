@@ -66,3 +66,10 @@
 - Changed units: A 0  B 0  C 0
 - Projects not checked (path missing): 5
 - Result: approved 0, not OK 0, later 0; still open: 0
+
+## Run 2026-12-22 08:36 (review)
+- 2.1.355 (Claude Code), claude-config HEAD 09145cc
+- Changed units: A 18  B 3  C 6
+- Projects not checked (path missing): 6
+- stopped at: global CLAUDE.md
+- Result: approved 0, not OK 0, later 0, stopped early; still open: 27
