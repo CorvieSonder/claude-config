@@ -35,7 +35,7 @@
 - Don't use them silently, and don't ask again once I've declined for that task.
 - Any connector or plugin not listed here: ask first, naming it and why.
 - Exception, no need to ask:
-  - **Exa**: complex searches, token savings, or when normal search is slow or thin. Use Exa Contents for pages you can't read. Cost is no reason to hold back; mention it first only if one planned run would cost more than about $1.
+  - **Exa**: complex searches, token savings, pages you can't read, or when normal search is slow or thin. Limits: see "Exa" below.
   - A connector or plugin that a project's `CLAUDE.md` gives a dated standing approval: in that project only, within the limits stated there.
 - Connectors:
   - **Claude in Chrome**: tasks that need my browser or signed-in sites. Ask every time, even if I approved it earlier in the session (except after a decline within the same task).
@@ -49,6 +49,20 @@
   - **Obsidian notes**: markdown vaults, wikilinks, note linting, and indexes.
   - **Learning framework**: study methods, retention, and note-taking systems.
   - **claude-md-improver**: only when I request it. To audit existing instruction files, use `/doctor prompt-audit` alone.
+
+## Exa
+- Budget: free tier, $10 credit per month. Use the cheapest tool that can answer:
+  - `web_fetch_exa`: known URLs (about $0.001 per page).
+  - `web_search_exa`: facts, docs, finding a page or repo (about $0.007).
+  - `agent_run`: lists, enrichment, multi-source checks (from $0.025).
+- Search: at most 10 results (more cost extra). For code, name the library, version and operation. Don't repeat searches or fetches already in context.
+- Agent effort: start at `low` ($0.025), then `medium` ($0.10) if the result falls short. `high` ($0.50): tell me why before running.
+- Agent query: state output fields, maximum item count and exclusions; require sources. Follow-ups: use `previousRunId`.
+- Only with my explicit permission: `xhigh` ($1.00), `auto`, `ultra` and `browse` (set `budget.maxCostDollars`), premium `dataSources`, contact lookups, and any run or batch over $1 in total.
+- Enrichment: pilot on 10-20 rows, report the cost, then ask before the full list.
+- Agent spending: at most $1 per session unless I raise it. Report the cost after each run.
+- Rate-limit or credit error: stop using Exa, tell me, use built-in search.
+- Never put secrets or my personal data in queries.
 
 ## SOFA (Stack Overflow for Agents)
 - Applies to non-trivial technical work: anything bigger than a ~12-file change, or involving unfamiliar tooling or a new workflow.
